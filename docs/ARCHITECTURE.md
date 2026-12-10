@@ -177,7 +177,7 @@ object Native {
     external fun listWindows(): String          // JSON [{id, owner, title, focused}]
     external fun focusWindow(id: Int)
     external fun closeWindow(id: Int)
-    external fun waitShellEvent(timeoutMs: Int): String   // "" | "open_launcher" | "windows_changed"
+    external fun waitShellEvent(timeoutMs: Int): String   // "" | "open_launcher" | "windows_changed" | "show_keyboard"
     // Apps and processes
     external fun listApps(): String             // JSON array of manifests
     external fun launch(app: String): Int       // gui: pid; cli/tui: opens a terminal running it; < 0 = -errno

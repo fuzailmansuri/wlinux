@@ -317,6 +317,7 @@ pub extern "system" fn Java_org_wlinux_app_Native_waitShellEvent<'a>(
             Some(s) => match s.display.wait_shell_event(timeout) {
                 Some(ShellEvent::OpenLauncher) => "open_launcher",
                 Some(ShellEvent::WindowsChanged) => "windows_changed",
+                Some(ShellEvent::ShowKeyboard) => "show_keyboard",
                 None => "",
             },
             None => {

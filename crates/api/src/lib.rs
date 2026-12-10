@@ -211,6 +211,8 @@ pub enum ShellEvent {
     /// A window opened, closed, or changed title or focus. When none are
     /// left, phone mode returns to the home screen.
     WindowsChanged,
+    /// A terminal window was tapped (touch, not mouse): show the soft keyboard.
+    ShowKeyboard,
 }
 
 /// The display server as seen by `wlx-jni`. Implemented by `wlx-display`.
@@ -237,5 +239,6 @@ pub trait Compositor: Send + Sync {
     /// Ask a window to close (sends LNX_EV_CLOSE / hangs up a terminal).
     fn close(&self, id: WindowId);
     /// Next event for the Android UI, waiting up to `timeout`.
+    /// JNI strings: "open_launcher", "windows_changed", "show_keyboard".
     fn wait_shell_event(&self, timeout: Duration) -> Option<ShellEvent>;
 }

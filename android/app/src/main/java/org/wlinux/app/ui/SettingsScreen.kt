@@ -1,0 +1,227 @@
+package org.wlinux.app.ui
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.wlinux.app.Native
+import org.wlinux.app.R
+import org.wlinux.app.ui.theme.Wl
+import java.io.IOException
+
+private enum class SettingsPage { MAIN, LOG, LICENCES }
+
+/** Share and clipboard intents travel through a ~1 MB binder buffer: keep the newest part. */
+private const val MAX_SHARED_CHARS = 200_000
+
+@Composable
+fun SettingsScreen(apps: List<AppInfo>, onBack: () -> Unit, onInstall: () -> Unit, onAppsChanged: () -> Unit) {
+    var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
+    when (page) {
+        SettingsPage.LOG -> LogScreen(onBack = { page = SettingsPage.MAIN })
+        SettingsPage.LICENCES -> LicencesScreen(onBack = { page = SettingsPage.MAIN })
+        SettingsPage.MAIN -> SettingsMain(apps, onBack, onInstall, onAppsChanged, onPage = { page = it })
+    }
+}
+
+@Composable
+private fun SettingsMain(
+    apps: List<AppInfo>,
+    onBack: () -> Unit,
+    onInstall: () -> Unit,
+    onAppsChanged: () -> Unit,
+    onPage: (SettingsPage) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var uninstalling by remember { mutableStateOf<AppInfo?>(null) }
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+
+    Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopBar("Settings", onBack)
+        LazyColumn(Modifier.fillMaxSize()) {
+            item { SectionHeader("Display") }
+            item { DesktopModeRow() }
+            item { SectionHeader("Apps") }
+            item { ActionRow("Install a package", "Choose a .wasm file", onInstall) }
+            items(apps, key = { it.name }) { app -> AppRow(app) { uninstalling = app } }
+            item { SectionHeader("Diagnostics") }
+            item { ActionRow("App log", "View, copy or share this app's log") { onPage(SettingsPage.LOG) } }
+            item { SectionHeader("About") }
+            item { ActionRow("wlinux", "Version $version") {} }
+            item { ActionRow("Licences", "Third-party notices") { onPage(SettingsPage.LICENCES) } }
+        }
+    }
+
+    uninstalling?.let { app ->
+        AlertDialog(
+            onDismissRequest = { uninstalling = null },
+            title = { Text("Uninstall ${app.title}?") },
+            text = { Text("Its program and settings entry are removed. Your files in the home folder stay.") },
+            confirmButton = {
+                TextButton({
+                    uninstalling = null
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Native.uninstall(app.name) }
+                        context.toast(if (ok) "${app.title} uninstalled" else "Could not uninstall ${app.title}")
+                        onAppsChanged()
+                    }
+                }) { Text("Uninstall", color = Wl.danger) }
+            },
+            dismissButton = { TextButton({ uninstalling = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun DesktopModeRow() {
+    val scope = rememberCoroutineScope()
+    var desktop by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { desktop = withContext(Dispatchers.IO) { Native.isDesktopMode() } }
+    Row(
+        Modifier.fillMaxWidth()
+            .toggleable(desktop, role = Role.Switch) { on ->
+                desktop = on
+                scope.launch(Dispatchers.IO) { Native.setDesktopMode(on) }
+            }
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Desktop mode")
+            Text("Floating windows and a taskbar. Apps keep running when you switch.", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        Switch(desktop, null)
+    }
+}
+
+@Composable
+private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text(title)
+        Text(subtitle, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun AppRow(app: AppInfo, onUninstall: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(app.title)
+            Text(
+                listOf(app.name, app.version, app.kind).filter { it.isNotEmpty() }.joinToString(" · "),
+                color = Wl.muted,
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text("Can use: ${app.grants.summary()}", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        IconButton(onUninstall) { Icon(painterResource(R.drawable.ic_delete), "Uninstall ${app.title}", tint = Wl.danger) }
+    }
+}
+
+/** Monospace lines, scrolled to [startAtEnd] once loaded. */
+@Composable
+fun TextLines(lines: List<String>, modifier: Modifier = Modifier, startAtEnd: Boolean = false) {
+    val state = rememberLazyListState()
+    LaunchedEffect(lines) { if (startAtEnd && lines.isNotEmpty()) state.scrollToItem(lines.size - 1) }
+    LazyColumn(modifier.fillMaxSize().padding(horizontal = 12.dp), state) {
+        items(lines) { Text(it, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 16.sp) }
+    }
+}
+
+private fun readOwnLog(): List<String> = try {
+    val process = ProcessBuilder("logcat", "-d", "--pid=${android.os.Process.myPid()}").redirectErrorStream(true).start()
+    process.inputStream.bufferedReader().use { it.readLines() }.takeLast(5000).also { process.waitFor() }
+} catch (e: IOException) {
+    listOf("Could not read the log: $e")
+}
+
+@Composable
+private fun LogScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    var lines by remember { mutableStateOf<List<String>?>(null) }
+    var reloads by remember { mutableIntStateOf(0) }
+    LaunchedEffect(reloads) { lines = withContext(Dispatchers.IO) { readOwnLog() } }
+    fun text() = lines.orEmpty().joinToString("\n").takeLast(MAX_SHARED_CHARS)
+
+    Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopBar("App log", onBack) {
+            IconButton({ reloads++ }) { Icon(painterResource(R.drawable.ic_refresh), "Refresh") }
+            IconButton({
+                context.getSystemService(ClipboardManager::class.java)
+                    .setPrimaryClip(ClipData.newPlainText("wlinux log", text()))
+                context.toast("Log copied")
+            }) { Icon(painterResource(R.drawable.ic_copy), "Copy log") }
+            IconButton({
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    .putExtra(Intent.EXTRA_SUBJECT, "wlinux log")
+                    .putExtra(Intent.EXTRA_TEXT, text())
+                context.startActivity(Intent.createChooser(send, "Share log"))
+            }) { Icon(painterResource(R.drawable.ic_share), "Share log") }
+        }
+        val l = lines
+        if (l == null) Text("Reading…", Modifier.padding(16.dp), color = Wl.muted) else TextLines(l, startAtEnd = true)
+    }
+}
+
+@Composable
+private fun LicencesScreen(onBack: () -> Unit) {
+    BackHandler(onBack = onBack)
+    val context = LocalContext.current
+    var lines by remember { mutableStateOf(emptyList<String>()) }
+    LaunchedEffect(Unit) {
+        lines = withContext(Dispatchers.IO) {
+            try {
+                context.assets.open("licenses.txt").bufferedReader().use { it.readLines() }
+            } catch (e: IOException) {
+                listOf("The licence notices are missing from this build.")
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        TopBar("Licences", onBack)
+        TextLines(lines)
+    }
+}

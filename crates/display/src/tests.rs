@@ -450,6 +450,21 @@ fn terminal_io() {
 }
 
 #[test]
+fn tapping_a_terminal_asks_for_the_keyboard() {
+    let d = display();
+    d.set_surface(480, 320, 160);
+    let (id, _sink) = d.create_terminal("Terminal");
+    while d.wait_shell_event(Duration::ZERO).is_some() {}
+    let r = client(&d, id);
+    let (x, y) = ((r.x + 10) as f32, (r.y + 10) as f32);
+    d.input(InputEvent::MouseButton { button: 1, down: true, x, y });
+    d.input(InputEvent::MouseButton { button: 1, down: false, x, y });
+    assert_eq!(d.wait_shell_event(Duration::ZERO), None, "a mouse click needs no soft keyboard");
+    tap(&d, x, y);
+    assert_eq!(d.wait_shell_event(Duration::ZERO), Some(ShellEvent::ShowKeyboard));
+}
+
+#[test]
 fn key_encoding_table() {
     use term::*;
     let (s, c, a) = (ev::MOD_SHIFT, ev::MOD_CTRL, ev::MOD_ALT);

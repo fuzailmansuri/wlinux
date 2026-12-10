@@ -598,6 +598,10 @@ impl State {
             Hit::Client(id) => {
                 self.focus_window(id);
                 if self.terminal(id).is_some() {
+                    if pointer != 0 {
+                        // Touch (mouse is pointer 0): the user wants to type.
+                        self.shell_event(ShellEvent::ShowKeyboard);
+                    }
                     self.grabs.insert(pointer, Grab::Scroll { win: id, last_y: y, acc: 0 });
                 } else {
                     self.grabs.insert(pointer, Grab::App { win: id, buttons: bit });
