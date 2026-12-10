@@ -17,6 +17,7 @@ import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.wlinux.app.Native
+import org.wlinux.app.R
 
 /**
  * Foreground service that keeps the process, and with it every Linux app,
@@ -65,9 +66,8 @@ class WlinuxService : Service() {
         val open = packageManager.getLaunchIntentForPackage(packageName)?.let {
             PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
         }
-        // TODO(B4): a notification icon of our own in res/drawable.
         return builder
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_terminal)
             .setContentTitle("wlinux is running")
             .setContentIntent(open)
             .setOngoing(true)

@@ -102,9 +102,13 @@ abstract class CargoNdk : DefaultTask() {
     }
 }
 
-/** assets/rootfs: /bin/<app>.wasm, /etc/apps/<app>.toml, /usr/share/icons/<app>.png, userland/rootfs/. */
+/**
+ * assets/rootfs: /bin/<app>.wasm, /etc/apps/<app>.toml, /usr/share/icons/<app>.png, userland/rootfs/.
+ * assets/licenses.txt: [licenses] concatenated, in order.
+ */
 abstract class UserlandRootfs : DefaultTask() {
     @get:Internal abstract val userland: DirectoryProperty
+    @get:Internal abstract val licenses: ConfigurableFileCollection
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
@@ -142,6 +146,8 @@ abstract class UserlandRootfs : DefaultTask() {
             packed++
         }
         logger.lifecycle("rootfs: $packed of ${apps.size} apps packed")
+
+        out.resolve("licenses.txt").writeText(licenses.files.joinToString("\n") { it.readText() })
     }
 }
 
@@ -160,6 +166,8 @@ androidComponents {
         }
         val rootfs = tasks.register<UserlandRootfs>("rootfs$suffix") {
             userland.set(repoRoot.resolve("userland"))
+            // The font's BSD-2 licence must ship in binaries; then the other notices.
+            licenses.from(repoRoot.resolve("crates/display/src/font/LICENSE-spleen"), file("third-party-notices.txt"))
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(ndk, CargoNdk::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(rootfs, UserlandRootfs::outputDir)

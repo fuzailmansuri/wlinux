@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use wlx_api::{Compositor, Errno, Pid, WindowId};
-use wlx_core::{Kernel, KernelConfig, Manifest};
+use wlx_core::{Kernel, KernelConfig, Kind, Manifest};
 use wlx_display::Display;
 
 /// abi/lnx_proc.h: a WASI process has no handlers, so the UI's "kill" is final.
@@ -30,10 +30,11 @@ impl System {
     /// A gui app starts as is; a cli or tui app gets a terminal window. Returns the pid.
     pub fn launch(&self, app: &str) -> Result<Pid, Errno> {
         let manifest = self.kernel.apps().into_iter().find(|m| m.name == app).ok_or(Errno::Noent)?;
-        if manifest.kind == "gui" {
+        if manifest.kind == Kind::Gui {
             self.kernel.launch(app, &[])
         } else {
-            self.terminal(&manifest.title, &[app.to_string()]).map(|(_, pid)| pid)
+            // The module path: a bare name would need a /bin command link of that name.
+            self.terminal(&manifest.title, &[format!("/bin/{app}.wasm")]).map(|(_, pid)| pid)
         }
     }
 
@@ -117,4 +118,49 @@ fn to_json<T: serde::Serialize>(v: &T) -> String {
         log::error!("JSON encoding failed: {e}");
         "[]".into()
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A System on an empty rootfs (no apps, no shell) in a fresh temp dir.
+    fn system(name: &str) -> System {
+        let dir = std::env::temp_dir().join(format!("wlx-jni-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        System::new(dir.join("rootfs"), dir.join("cache")).unwrap()
+    }
+
+    fn parse(s: &str) -> Value {
+        serde_json::from_str(s).unwrap()
+    }
+
+    #[test]
+    fn empty_system_lists_nothing() {
+        let s = system("empty");
+        assert_eq!(parse(&s.windows_json()), json!([]));
+        assert_eq!(parse(&s.apps_json()), json!([]));
+        assert!(parse(&s.processes_json()).is_array());
+    }
+
+    #[test]
+    fn failures_are_errnos_and_leave_no_window() {
+        let s = system("errors");
+        assert_eq!(s.launch("nope"), Err(Errno::Noent));
+        // No /bin/sh: the shell cannot start and its terminal window goes away again.
+        assert!(s.open_terminal().is_err());
+        assert_eq!(parse(&s.windows_json()), json!([]));
+        assert!(!s.uninstall("nope"));
+    }
+
+    #[test]
+    fn package_errors_are_json() {
+        let s = system("pkg");
+        assert!(parse(&s.inspect_package("/nonexistent.wasm"))["error"].is_string());
+        assert!(parse(&s.install_package("/nonexistent.wasm", "not json"))["error"].is_string());
+        // Not a wasm module at all.
+        let junk = std::env::temp_dir().join(format!("wlx-jni-junk-{}.wasm", std::process::id()));
+        std::fs::write(&junk, b"not wasm").unwrap();
+        assert!(parse(&s.inspect_package(junk.to_str().unwrap()))["error"].is_string());
+    }
 }
