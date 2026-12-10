@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# Everything a reviewer runs: guest apps, host tests, Kotlin compile.
+# Each step goes through scripts/build (lock, 2-core cap), one after another.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+echo "== check: userland (wasm32-wasip1)" >&2
+(cd userland && ../scripts/build cargo build --release)
+
+echo "== check: host tests" >&2
+scripts/build cargo test --workspace
+
+echo "== check: Kotlin" >&2
+scripts/build gradle :app:compileDebugKotlin
+
+echo "== check: OK" >&2

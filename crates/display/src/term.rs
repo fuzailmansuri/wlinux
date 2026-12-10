@@ -1,0 +1,405 @@
+//! Terminal windows: VT state from alacritty_terminal, drawn with the
+//! built-in font, and key -> byte encoding for the runtime's tty.
+
+use std::sync::{Arc, Mutex};
+
+use alacritty_terminal::event::{Event, EventListener};
+use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::term::color::Colors;
+use alacritty_terminal::term::{Config, Term, TermMode};
+use alacritty_terminal::vte::ansi::{Color, CursorShape, Processor, Rgb, Timeout};
+use wlx_api::{TtyPort, ev};
+
+use crate::draw::{ACCENT, BACKGROUND, Canvas, Rect, TEXT, rgb};
+use crate::{font, lock};
+
+const SCROLLBACK: usize = 2000;
+const FG: u32 = TEXT;
+const BG: u32 = BACKGROUND;
+
+/// Terminal colours 0-15 (our own calm set, matching the Look).
+const ANSI: [u32; 16] = [
+    rgb(0x3A3F4B), rgb(0xE06C75), rgb(0x8CC265), rgb(0xD8B26E),
+    rgb(0x5FA8E8), rgb(0xC27BD6), rgb(0x4FB3A9), rgb(0xC5CAD3),
+    rgb(0x6B7280), rgb(0xF08A92), rgb(0xA9D98A), rgb(0xEFCF8F),
+    rgb(0x8CC4F2), rgb(0xDA9EE8), rgb(0x7FD6CC), rgb(0xF4F5F8),
+];
+
+/// What a feed produced that the display must act on outside the terminal lock.
+pub struct Fed {
+    /// Replies to terminal queries (e.g. cursor position), for the tty input.
+    pub replies: Vec<u8>,
+    pub port: Option<Arc<dyn TtyPort>>,
+    /// `Some(None)` = reset to the original title.
+    pub title: Option<Option<String>>,
+}
+
+#[derive(Default)]
+struct Pending {
+    replies: Vec<u8>,
+    title: Option<Option<String>>,
+}
+
+struct Listener(Arc<Mutex<Pending>>);
+
+impl EventListener for Listener {
+    fn send_event(&self, event: Event) {
+        let mut p = lock(&self.0);
+        match event {
+            Event::PtyWrite(s) if p.replies.len() < 4096 => p.replies.extend_from_slice(s.as_bytes()),
+            Event::Title(t) => p.title = Some(Some(t)),
+            Event::ResetTitle => p.title = Some(None),
+            _ => {}
+        }
+    }
+}
+
+/// Synchronized updates (DEC 2026) are ignored: output is applied at once,
+/// so nothing needs a timer to flush a pending update.
+#[derive(Default)]
+struct NoSync;
+
+impl Timeout for NoSync {
+    fn set_timeout(&mut self, _: std::time::Duration) {}
+    fn clear_timeout(&mut self) {}
+    fn pending_timeout(&self) -> bool {
+        false
+    }
+}
+
+struct Size(usize, usize);
+
+impl Dimensions for Size {
+    fn total_lines(&self) -> usize {
+        self.1
+    }
+    fn screen_lines(&self) -> usize {
+        self.1
+    }
+    fn columns(&self) -> usize {
+        self.0
+    }
+}
+
+struct Inner {
+    term: Term<Listener>,
+    parser: Processor<NoSync>,
+    pending: Arc<Mutex<Pending>>,
+    port: Option<Arc<dyn TtyPort>>,
+    closed: bool,
+}
+
+/// One terminal's screen state. Locked on its own so guest output never
+/// waits for the window manager.
+pub struct Terminal {
+    inner: Mutex<Inner>,
+}
+
+impl Terminal {
+    pub fn new() -> Terminal {
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
+        let term = Term::new(config, &Size(80, 24), Listener(pending.clone()));
+        let inner = Inner { term, parser: Processor::new(), pending, port: None, closed: false };
+        Terminal { inner: Mutex::new(inner) }
+    }
+
+    pub fn feed(&self, bytes: &[u8]) -> Fed {
+        let mut g = lock(&self.inner);
+        let Inner { term, parser, pending, port, .. } = &mut *g;
+        parser.advance(term, bytes);
+        let p = std::mem::take(&mut *lock(pending));
+        let port = if p.replies.is_empty() { None } else { port.clone() };
+        Fed { replies: p.replies, port, title: p.title }
+    }
+
+    pub fn size(&self) -> (u16, u16) {
+        let g = lock(&self.inner);
+        (g.term.columns() as u16, g.term.screen_lines() as u16)
+    }
+
+    /// Returns the port to notify when the size changed.
+    pub fn resize(&self, cols: u16, rows: u16) -> Option<Arc<dyn TtyPort>> {
+        let mut g = lock(&self.inner);
+        if (g.term.columns(), g.term.screen_lines()) == (cols as usize, rows as usize) {
+            return None;
+        }
+        g.term.resize(Size(cols as usize, rows as usize));
+        g.port.clone()
+    }
+
+    /// Connect the runtime's tty. `None` if the window was already closed.
+    pub fn attach(&self, port: Arc<dyn TtyPort>) -> Option<(u16, u16)> {
+        let mut g = lock(&self.inner);
+        if g.closed {
+            return None;
+        }
+        g.port = Some(port);
+        Some((g.term.columns() as u16, g.term.screen_lines() as u16))
+    }
+
+    /// The window is gone: returns the port to hang up, if any.
+    pub fn close(&self) -> Option<Arc<dyn TtyPort>> {
+        let mut g = lock(&self.inner);
+        g.closed = true;
+        g.port.take()
+    }
+
+    pub fn key(&self, key: u32, mods: u32) -> Option<(Arc<dyn TtyPort>, Vec<u8>)> {
+        let mut g = lock(&self.inner);
+        let bytes = encode_key(key, mods, g.term.mode().contains(TermMode::APP_CURSOR))?;
+        g.term.scroll_display(Scroll::Bottom);
+        Some((g.port.clone()?, bytes))
+    }
+
+    pub fn text(&self, s: &str) -> Option<(Arc<dyn TtyPort>, Vec<u8>)> {
+        let mut g = lock(&self.inner);
+        g.term.scroll_display(Scroll::Bottom);
+        Some((g.port.clone()?, s.replace('\n', "\r").into_bytes()))
+    }
+
+    /// Positive = back into the scrollback.
+    pub fn scroll(&self, lines: i32) {
+        lock(&self.inner).term.scroll_display(Scroll::Delta(lines));
+    }
+
+    pub fn draw(&self, c: &mut Canvas, rect: Rect, s: i32, focused: bool) {
+        let g = lock(&self.inner);
+        c.fill(rect, BG);
+        let (cw, ch) = (font::W * s, font::H * s);
+        let content = g.term.renderable_content();
+        let colors = content.colors;
+        let offset = content.display_offset as i32;
+        for cell in content.display_iter {
+            if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
+                continue;
+            }
+            let x = rect.x + cell.point.column.0 as i32 * cw;
+            let y = rect.y + (cell.point.line.0 + offset) * ch;
+            let (fg, bg) = cell_colors(cell.fg, cell.bg, cell.flags, colors);
+            let w = if cell.flags.contains(Flags::WIDE_CHAR) { 2 * cw } else { cw };
+            if bg != BG {
+                c.fill(Rect::new(x, y, w, ch), bg);
+            }
+            if cell.c != ' ' && !cell.flags.contains(Flags::HIDDEN) {
+                c.glyph(x, y, cell.c, s, fg, cell.flags.contains(Flags::BOLD));
+            }
+            if cell.flags.intersects(Flags::ALL_UNDERLINES) {
+                c.fill(Rect::new(x, y + ch - 2 * s, w, s), fg);
+            }
+            if cell.flags.contains(Flags::STRIKEOUT) {
+                c.fill(Rect::new(x, y + ch / 2, w, s), fg);
+            }
+        }
+
+        let cur = content.cursor;
+        let row = cur.point.line.0 + offset;
+        if cur.shape == CursorShape::Hidden || row < 0 || row >= g.term.screen_lines() as i32 {
+            return;
+        }
+        let x = rect.x + cur.point.column.0 as i32 * cw;
+        let y = rect.y + row * ch;
+        let t = s + 1;
+        match cur.shape {
+            CursorShape::Beam => c.fill(Rect::new(x, y, t, ch), ACCENT),
+            CursorShape::Underline => c.fill(Rect::new(x, y + ch - t, cw, t), ACCENT),
+            CursorShape::Block if focused => {
+                let cell = &g.term.grid()[cur.point];
+                c.fill(Rect::new(x, y, cw, ch), ACCENT);
+                if cell.c != ' ' {
+                    c.glyph(x, y, cell.c, s, BG, cell.flags.contains(Flags::BOLD));
+                }
+            }
+            _ => c.outline(Rect::new(x, y, cw, ch), s, ACCENT),
+        }
+    }
+}
+
+fn from_rgb(c: Rgb) -> u32 {
+    0xFF00_0000 | (c.b as u32) << 16 | (c.g as u32) << 8 | c.r as u32
+}
+
+fn dim(c: u32) -> u32 {
+    let ch = |shift: u32| ((c >> shift & 0xFF) * 2 / 3) << shift;
+    0xFF00_0000 | ch(16) | ch(8) | ch(0)
+}
+
+/// xterm's 256-colour palette, with our own first 16.
+fn palette(i: usize) -> u32 {
+    const LEVELS: [u32; 6] = [0, 0x5F, 0x87, 0xAF, 0xD7, 0xFF];
+    match i {
+        0..16 => ANSI[i],
+        16..232 => {
+            let i = i - 16;
+            rgb(LEVELS[i / 36] << 16 | LEVELS[i / 6 % 6] << 8 | LEVELS[i % 6])
+        }
+        _ => {
+            let v = 8 + 10 * (i.min(255) as u32 - 232);
+            rgb(v << 16 | v << 8 | v)
+        }
+    }
+}
+
+fn resolve(c: Color, colors: &Colors) -> u32 {
+    let i = match c {
+        Color::Spec(rgb) => return from_rgb(rgb),
+        Color::Indexed(i) => i as usize,
+        Color::Named(n) => n as usize,
+    };
+    if let Some(rgb) = colors[i] {
+        return from_rgb(rgb);
+    }
+    match i {
+        0..256 => palette(i),
+        257 => BG,
+        258 => ACCENT,
+        259..267 => dim(ANSI[i - 259]),
+        268 => dim(FG),
+        _ => FG,
+    }
+}
+
+fn cell_colors(fg: Color, bg: Color, flags: Flags, colors: &Colors) -> (u32, u32) {
+    // Bold text in one of the first 8 colours is drawn in its bright variant.
+    let fg = match fg {
+        Color::Named(n) if flags.contains(Flags::BOLD) && (n as usize) < 8 => {
+            Color::Indexed((n as usize + 8) as u8)
+        }
+        Color::Indexed(i) if flags.contains(Flags::BOLD) && i < 8 => Color::Indexed(i + 8),
+        c => c,
+    };
+    let mut fg = resolve(fg, colors);
+    let mut bg = resolve(bg, colors);
+    if flags.contains(Flags::DIM) {
+        fg = dim(fg);
+    }
+    if flags.contains(Flags::INVERSE) {
+        std::mem::swap(&mut fg, &mut bg);
+    }
+    if flags.contains(Flags::HIDDEN) {
+        fg = bg;
+    }
+    (fg, bg)
+}
+
+// Linux evdev key codes (linux/input-event-codes.h).
+pub const KEY_ESC: u32 = 1;
+pub const KEY_BACKSPACE: u32 = 14;
+pub const KEY_TAB: u32 = 15;
+pub const KEY_ENTER: u32 = 28;
+pub const KEY_F1: u32 = 59;
+pub const KEY_F10: u32 = 68;
+pub const KEY_F11: u32 = 87;
+pub const KEY_F12: u32 = 88;
+pub const KEY_KPENTER: u32 = 96;
+pub const KEY_HOME: u32 = 102;
+pub const KEY_UP: u32 = 103;
+pub const KEY_PAGEUP: u32 = 104;
+pub const KEY_LEFT: u32 = 105;
+pub const KEY_RIGHT: u32 = 106;
+pub const KEY_END: u32 = 107;
+pub const KEY_DOWN: u32 = 108;
+pub const KEY_PAGEDOWN: u32 = 109;
+pub const KEY_INSERT: u32 = 110;
+pub const KEY_DELETE: u32 = 111;
+
+/// The character a printable key gives on a US layout, unshifted and shifted.
+fn us_char(key: u32) -> Option<(char, char)> {
+    const ROWS: [(u32, &str, &str); 4] = [
+        (2, "1234567890-=", "!@#$%^&*()_+"),
+        (16, "qwertyuiop[]", "QWERTYUIOP{}"),
+        (30, "asdfghjkl;'`", "ASDFGHJKL:\"~"),
+        (43, "\\zxcvbnm,./", "|ZXCVBNM<>?"),
+    ];
+    if key == 57 {
+        return Some((' ', ' '));
+    }
+    ROWS.iter().find_map(|&(first, lo, hi)| {
+        let i = key.checked_sub(first)? as usize;
+        Some((lo.chars().nth(i)?, hi.chars().nth(i)?))
+    })
+}
+
+fn ctrl_byte(c: char) -> u8 {
+    match c {
+        'a'..='z' | 'A'..='Z' => c.to_ascii_lowercase() as u8 - b'a' + 1,
+        ' ' | '2' | '@' => 0,
+        '[' | '3' | '{' => 0x1b,
+        '\\' | '4' | '|' => 0x1c,
+        ']' | '5' | '}' => 0x1d,
+        '^' | '6' | '~' => 0x1e,
+        '_' | '-' | '/' | '7' | '?' => 0x1f,
+        '8' => 0x7f,
+        _ => c as u8,
+    }
+}
+
+/// The bytes a terminal sends for evdev `key` with `mods` (`ev::MOD_*`).
+/// `None` for modifier keys and for printable keys typed without Ctrl or
+/// Alt: those arrive as `InputEvent::Text`.
+pub fn encode_key(key: u32, mods: u32, app_cursor: bool) -> Option<Vec<u8>> {
+    let shift = mods & ev::MOD_SHIFT != 0;
+    let alt = mods & ev::MOD_ALT != 0;
+    let ctrl = mods & ev::MOD_CTRL != 0;
+    // xterm's modifier parameter.
+    let m = 1 + shift as u32 + 2 * alt as u32 + 4 * ctrl as u32;
+    let cursor = |fin: char| {
+        if m > 1 {
+            format!("\x1b[1;{m}{fin}")
+        } else if app_cursor {
+            format!("\x1bO{fin}")
+        } else {
+            format!("\x1b[{fin}")
+        }
+    };
+    let tilde = |n: u32| if m > 1 { format!("\x1b[{n};{m}~") } else { format!("\x1b[{n}~") };
+    let seq = match key {
+        KEY_UP => cursor('A'),
+        KEY_DOWN => cursor('B'),
+        KEY_RIGHT => cursor('C'),
+        KEY_LEFT => cursor('D'),
+        KEY_HOME => cursor('H'),
+        KEY_END => cursor('F'),
+        KEY_INSERT => tilde(2),
+        KEY_DELETE => tilde(3),
+        KEY_PAGEUP => tilde(5),
+        KEY_PAGEDOWN => tilde(6),
+        KEY_F1..=KEY_F10 | KEY_F11 | KEY_F12 => {
+            let n = match key {
+                KEY_F11 => 23,
+                KEY_F12 => 24,
+                _ => key - KEY_F1 + 1,
+            };
+            if n <= 4 {
+                let fin = (b'P' + n as u8 - 1) as char;
+                if m > 1 { format!("\x1b[1;{m}{fin}") } else { format!("\x1bO{fin}") }
+            } else {
+                // F5.. use 15, 17, 18, 19, 20, 21 (16 and 22 are skipped).
+                tilde([15, 17, 18, 19, 20, 21].get(n as usize - 5).copied().unwrap_or(n))
+            }
+        }
+        _ => {
+            let b: Vec<u8> = match key {
+                KEY_ENTER | KEY_KPENTER => vec![b'\r'],
+                KEY_BACKSPACE => vec![if ctrl { 0x08 } else { 0x7f }],
+                KEY_TAB if shift => b"\x1b[Z".to_vec(),
+                KEY_TAB => vec![b'\t'],
+                KEY_ESC => vec![0x1b],
+                _ => {
+                    let (lo, hi) = us_char(key)?;
+                    let c = if shift { hi } else { lo };
+                    if ctrl {
+                        vec![ctrl_byte(c)]
+                    } else if alt {
+                        c.to_string().into_bytes()
+                    } else {
+                        return None;
+                    }
+                }
+            };
+            return Some(if alt { [&[0x1b][..], &b].concat() } else { b });
+        }
+    };
+    Some(seq.into_bytes())
+}

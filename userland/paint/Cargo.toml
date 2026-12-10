@@ -1,0 +1,8 @@
+[package]
+name = "paint"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lnx.workspace = true
+png.workspace = true

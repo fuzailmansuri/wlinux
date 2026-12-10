@@ -1,0 +1,12 @@
+[package]
+name = "wlx-core"
+description = "wlinux runtime: wasmtime engine, processes, pipes, tty, sandboxed filesystem, permissions"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+wlx-api.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+anyhow.workspace = true
+log.workspace = true

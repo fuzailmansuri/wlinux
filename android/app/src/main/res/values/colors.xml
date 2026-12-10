@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The "Look" palette from docs/ARCHITECTURE.md, shared with the compositor. -->
+<resources>
+    <color name="background">#FF15171C</color>
+    <color name="surface">#FF20232B</color>
+    <color name="surface2">#FF2A2E38</color>
+    <color name="text">#FFE8EAF0</color>
+    <color name="muted">#FF9AA0AE</color>
+    <color name="accent">#FF4FB3A9</color>
+    <color name="danger">#FFE06C75</color>
+</resources>

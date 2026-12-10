@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Headless Android emulator for testing, run so it can't overload the laptop:
+# it holds the build lock (no build runs while it is up), uses at most 2 cores
+# and 3.5 GiB of RAM, and has no window. Head-owned.
+#
+#   scripts/emulator start   # returns once Android has booted
+#   scripts/emulator stop    # shuts it down and releases the build lock
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+ADB="$SDK/platform-tools/adb"
+
+case "${1:-}" in
+start)
+  if "$ADB" get-state >/dev/null 2>&1; then echo "[emulator] already running"; exit 0; fi
+  mkdir -p "$ROOT/target"
+  setsid flock "$ROOT/.build.lock" \
+    systemd-run --user --scope --quiet -p CPUQuota=200% -p MemoryMax=3584M \
+    nice -n 10 "$SDK/emulator/emulator" -avd wlinux_test -no-window -no-audio \
+      -no-boot-anim -gpu swiftshader_indirect -memory 2048 -cores 2 \
+    > "$ROOT/target/emulator.log" 2>&1 < /dev/null &
+  echo "[emulator] waiting for the build lock, then for Android to boot..."
+  "$ADB" wait-for-device
+  until [[ "$("$ADB" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; do
+    sleep 3
+  done
+  echo "[emulator] booted"
+  ;;
+stop)
+  "$ADB" emu kill >/dev/null 2>&1 || true
+  # Wait for it to really exit (it saves a quick-boot snapshot first), so the
+  # build lock is free when this returns.
+  for _ in $(seq 1 60); do pgrep -u "$USER" -x qemu-system-x86 >/dev/null || break; sleep 2; done
+  echo "[emulator] stopped"
+  ;;
+*)
+  echo "usage: scripts/emulator start|stop" >&2
+  exit 2
+  ;;
+esac

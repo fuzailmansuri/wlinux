@@ -1,0 +1,7 @@
+[package]
+name = "wlx-api"
+description = "Host-side contracts shared by the wlinux crates"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]

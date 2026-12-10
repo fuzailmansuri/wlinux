@@ -1,0 +1,9 @@
+[package]
+name = "icongen"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+lnx.workspace = true
+png.workspace = true

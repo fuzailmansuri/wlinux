@@ -1,0 +1,167 @@
+import java.util.Properties
+import javax.inject.Inject
+import org.gradle.process.ExecOperations
+
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.plugin.compose")
+}
+
+// Release key lives outside git (see android/keystore.properties, gitignored).
+val keystoreProps = Properties().apply {
+    val f = rootProject.file("keystore.properties")
+    if (f.exists()) f.inputStream().use { load(it) }
+}
+
+android {
+    namespace = "org.wlinux.app"
+    compileSdk = 36
+    ndkVersion = "30.0.16248370"
+
+    defaultConfig {
+        applicationId = "org.wlinux.app"
+        minSdk = 24
+        targetSdk = 35
+        versionCode = 1
+        versionName = "0.1.0"
+    }
+
+    signingConfigs {
+        if (keystoreProps.isNotEmpty()) {
+            create("release") {
+                storeFile = file(keystoreProps.getProperty("storeFile"))
+                storePassword = keystoreProps.getProperty("storePassword")
+                keyAlias = keystoreProps.getProperty("keyAlias")
+                keyPassword = keystoreProps.getProperty("keyPassword")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            signingConfig = signingConfigs.findByName("release")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        compose = true
+    }
+}
+
+dependencies {
+    // Newest Compose BOM whose libraries build against the installed android-36
+    // platform (BOM 2026.08.00 and later need compileSdk 37).
+    implementation(platform("androidx.compose:compose-bom:2026.06.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.activity:activity-compose:1.13.0")
+}
+
+// ---------------------------------------------------------------- Rust
+// libwlinux.so (crates/jni) via cargo-ndk, and assets/rootfs from userland/.
+// Gradle already runs inside scripts/build (lock + 2-core cap), so these
+// tasks call cargo directly: calling scripts/build here would deadlock on
+// the lock it already holds. Cargo decides what to rebuild, so the tasks
+// always run (a no-op cargo build takes about a second).
+//
+// ABIs: debug builds arm64-v8a only, release all three; override with
+// -Pwlinux.abis=arm64-v8a,x86_64,armeabi-v7a. armeabi-v7a runs wasm on
+// wasmtime's Pulley interpreter (Cranelift has no 32-bit ARM backend);
+// wasmtime selects Pulley by itself on that target.
+
+val repoRoot: File = rootProject.projectDir.parentFile
+val allAbis = listOf("arm64-v8a", "x86_64", "armeabi-v7a")
+
+abstract class CargoNdk : DefaultTask() {
+    @get:Input abstract val abis: ListProperty<String>
+    @get:Input abstract val release: Property<Boolean>
+    @get:Internal abstract val workspace: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun build() {
+        val out = outputDir.get().asFile
+        out.deleteRecursively() // drop ABIs that are no longer requested
+        val args = listOf("cargo", "ndk") + abis.get().flatMap { listOf("-t", it) } +
+            listOf("--platform", "24", "-o", out.path, "build", "-p", "wlx-jni") +
+            (if (release.get()) listOf("--release") else emptyList())
+        exec.exec {
+            workingDir = workspace.get().asFile
+            commandLine(args)
+        }
+    }
+}
+
+/** assets/rootfs: /bin/<app>.wasm, /etc/apps/<app>.toml, /usr/share/icons/<app>.png, userland/rootfs/. */
+abstract class UserlandRootfs : DefaultTask() {
+    @get:Internal abstract val userland: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun assemble() {
+        val src = userland.get().asFile
+        exec.exec {
+            workingDir = src
+            commandLine("cargo", "build", "--release")
+        }
+        // Where cargo put the modules: scripts/build sets an absolute CARGO_TARGET_DIR.
+        val target = System.getenv("CARGO_TARGET_DIR")?.let { src.resolve(it) } ?: src.resolve("target")
+        val wasmDir = target.resolve("wasm32-wasip1/release")
+
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val root = out.resolve("rootfs")
+        src.resolve("rootfs").takeIf { it.isDirectory }?.copyRecursively(root)
+        val apps = src.listFiles().orEmpty().filter { it.resolve("app.toml").isFile }.sortedBy { it.name }
+        var packed = 0
+        for (app in apps) {
+            val name = app.name
+            val wasm = wasmDir.resolve("$name.wasm")
+            if (!wasm.isFile) {
+                logger.warn("rootfs: $wasm was not built; leaving out $name")
+                continue
+            }
+            wasm.copyTo(root.resolve("bin/$name.wasm"))
+            app.resolve("app.toml").copyTo(root.resolve("etc/apps/$name.toml"))
+            app.resolve("icon.png").takeIf { it.isFile }?.copyTo(root.resolve("usr/share/icons/$name.png"))
+            packed++
+        }
+        logger.lifecycle("rootfs: $packed of ${apps.size} apps packed")
+    }
+}
+
+androidComponents {
+    onVariants { variant ->
+        val release = variant.buildType == "release"
+        val variantAbis = providers.gradleProperty("wlinux.abis").orNull
+            ?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }
+            ?: if (release) allAbis else listOf("arm64-v8a")
+        val suffix = variant.name.replaceFirstChar { it.uppercase() }
+
+        val ndk = tasks.register<CargoNdk>("cargoNdk$suffix") {
+            abis.set(variantAbis)
+            this.release.set(release)
+            workspace.set(repoRoot)
+        }
+        val rootfs = tasks.register<UserlandRootfs>("rootfs$suffix") {
+            userland.set(repoRoot.resolve("userland"))
+        }
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(ndk, CargoNdk::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(rootfs, UserlandRootfs::outputDir)
+    }
+}

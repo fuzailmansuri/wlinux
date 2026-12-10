@@ -1,0 +1,9 @@
+[package]
+name = "extras"
+version.workspace = true
+edition.workspace = true
+description = "Small tools uutils lacks (grep, ps, kill, find, ...), linked into coreutils.wasm"
+
+[dependencies]
+lnx.workspace = true
+regex = "1.13"

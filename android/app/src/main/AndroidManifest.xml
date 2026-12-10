@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- TODO(B4): android:icon once res/ has a launcher icon; a theme of B4's own if wanted. -->
+    <application
+        android:name=".runtime.WlinuxApp"
+        android:label="wlinux"
+        android:theme="@android:style/Theme.Material.NoActionBar">
+
+        <activity
+            android:name=".ui.HomeActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Sideloading: open a .wasm file from a file manager or browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:mimeType="application/wasm" />
+            </intent-filter>
+            <!-- Most providers send .wasm as application/octet-stream: match the name.
+                 pathPattern's ".*" stops at the first dot, hence one line per dot count. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.wasm" />
+                <data android:pathPattern=".*\\..*\\.wasm" />
+                <data android:pathPattern=".*\\..*\\..*\\.wasm" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.wasm" />
+            </intent-filter>
+        </activity>
+
+        <!-- Rotation, resizing and keyboards must not recreate it: apps keep running in the core. -->
+        <activity
+            android:name=".ui.DisplayActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation" />
+
+        <service
+            android:name=".runtime.WlinuxService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs the user's Linux programs (WebAssembly modules executed inside this app) so they keep running while the user switches to other apps. No other foreground service type covers a general-purpose app runtime." />
+        </service>
+    </application>
+</manifest>

@@ -1,0 +1,9 @@
+[package]
+name = "imgview"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+lnx.workspace = true
+png.workspace = true
+jpeg-decoder = { version = "0.3.2", default-features = false }

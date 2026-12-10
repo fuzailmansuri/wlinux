@@ -1,0 +1,23 @@
+# Guest apps, built for wasm32-wasip1 (see .cargo/config.toml).
+# Build from this directory: ../scripts/build cargo build --release
+# icongen is a host tool (writes */icon.png); run it with
+#   ../scripts/build cargo run --target x86_64-unknown-linux-gnu -p icongen
+[workspace]
+resolver = "3"
+members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend", "icongen"]
+default-members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+lnx = { path = "lnx" }
+png = "0.18.1"
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"

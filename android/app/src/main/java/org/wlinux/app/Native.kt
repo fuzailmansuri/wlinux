@@ -1,0 +1,93 @@
+package org.wlinux.app
+
+import android.view.Surface
+
+/**
+ * JNI surface of libwlinux.so (crates/jni). Contract: docs/ARCHITECTURE.md.
+ *
+ * Before [init] has succeeded every call does nothing and returns an empty
+ * value ("", "[]", false, or a negative errno). Rust errors and panics never
+ * reach Kotlin, except from [init], which throws RuntimeException.
+ *
+ * Calls marked "blocks" may take a while: make them off the main thread.
+ * JSON results are UTF-8 strings; `errno` values are WASI's (abi/lnx_proc.h).
+ */
+object Native {
+    init {
+        System.loadLibrary("wlinux")
+    }
+
+    // ------------------------------------------------ lifecycle
+
+    /** Start the core (runtime + display server). Idempotent: later calls do nothing. Blocks. */
+    external fun init(rootfs: String, cacheDir: String)
+
+    /** SurfaceHolder.Callback: start drawing into [surface] (width, height in pixels).
+     *  Only after WlinuxService.state is Ready: a surface attached earlier is not drawn. */
+    external fun surfaceCreated(surface: Surface, width: Int, height: Int, dpi: Int)
+
+    external fun surfaceChanged(width: Int, height: Int, dpi: Int)
+
+    /** Stops drawing and releases the surface before it returns. */
+    external fun surfaceDestroyed()
+
+    // ------------------------------------------------ display
+
+    external fun setDesktopMode(desktop: Boolean)
+
+    external fun isDesktopMode(): Boolean
+
+    /** action: 0 down, 1 move, 2 up; [pointer] is the MotionEvent pointer id; surface pixels. */
+    external fun touch(action: Int, pointer: Int, x: Float, y: Float)
+
+    /** action: 0 move, 1 button down, 2 button up; button: 1 left, 2 middle, 3 right. */
+    external fun mouse(action: Int, button: Int, x: Float, y: Float)
+
+    /** Wheel or touchpad scroll at (x, y). dx/dy are in surface pixels; dy > 0 scrolls
+     *  down, towards newer content (Android's AXIS_VSCROLL has the opposite sign). */
+    external fun scroll(dx: Float, dy: Float, x: Float, y: Float)
+
+    /** A KeyEvent: Android key code and meta state; mapped to Linux evdev in Rust.
+     *  Send every key event, and for a printable character without Ctrl or Alt
+     *  also send [text]: terminals read printable input only from [text]. */
+    external fun key(androidKeyCode: Int, down: Boolean, metaState: Int)
+
+    /** Committed text from the soft keyboard / IME, for the focused window ("\n" = Enter). */
+    external fun text(text: String)
+
+    /** JSON `[{"id", "owner", "title", "focused"}]`. */
+    external fun listWindows(): String
+
+    external fun focusWindow(id: Int)
+
+    external fun closeWindow(id: Int)
+
+    /** "" (timeout), "open_launcher" or "windows_changed". Blocks up to [timeoutMs]. */
+    external fun waitShellEvent(timeoutMs: Int): String
+
+    // ------------------------------------------------ apps and processes
+
+    /** JSON array of app manifests (docs/ARCHITECTURE.md, "App manifest"). */
+    external fun listApps(): String
+
+    /** gui app: starts it and returns its pid; cli/tui app: opens a terminal running it
+     *  and returns the pid. < 0 = -errno. Blocks (the first run compiles the module). */
+    external fun launch(app: String): Int
+
+    /** A new terminal window running /bin/sh; returns the window id or -errno. Blocks. */
+    external fun openTerminal(): Int
+
+    /** JSON `[{"pid", "ppid", "name", "state"}]`. */
+    external fun listProcesses(): String
+
+    external fun kill(pid: Int)
+
+    /** Reads the .wasm at [path]: JSON `{"manifest": {...}}` or `{"error": "..."}`. Blocks. */
+    external fun inspectPackage(path: String): String
+
+    /** Installs the .wasm at [path] with the (user-approved) manifest JSON:
+     *  `{"ok": true}` or `{"error": "..."}`. Blocks. */
+    external fun installPackage(path: String, manifestJson: String): String
+
+    external fun uninstall(app: String): Boolean
+}

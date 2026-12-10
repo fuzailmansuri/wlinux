@@ -1,0 +1,11 @@
+/target/
+.build.lock
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/jniLibs/
+android/app/src/main/assets/rootfs/
+*.apk
+android/app/src/main/assets/hello.wasm
+android/keystore.properties

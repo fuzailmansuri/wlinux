@@ -1,0 +1,36 @@
+# Host-side crates (Android + Linux host for tests).
+# Guest apps live in userland/, a separate workspace built for wasm32-wasip1.
+[workspace]
+resolver = "3"
+members = ["crates/api", "crates/core", "crates/display", "crates/jni"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+
+[workspace.dependencies]
+wlx-api = { path = "crates/api" }
+wlx-core = { path = "crates/core" }
+wlx-display = { path = "crates/display" }
+wasmtime = { version = "51.0.1", default-features = false, features = ["std", "runtime", "cranelift", "anyhow"] }
+wasmtime-wasi = "51.0.1"
+anyhow = "1"
+log = "0.4"
+
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies: no debug info, no optimization (least CPU and RAM to build),
+# except the code generator, which tests use to compile wasm.
+[profile.dev.package."*"]
+debug = false
+
+[profile.dev.package.cranelift-codegen]
+opt-level = 1
+
+[profile.dev.package.regalloc2]
+opt-level = 1
+
+[profile.release]
+strip = true
+lto = "thin"

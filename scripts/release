@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Build the universal release APK (arm64-v8a, x86_64, armeabi-v7a; release-signed)
+# and copy it to dist/wlinux-<versionName>.apk.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+[[ -f android/keystore.properties ]] || { echo "release: android/keystore.properties is missing (release key)" >&2; exit 1; }
+
+scripts/build gradle assembleRelease -Pwlinux.abis=arm64-v8a,x86_64,armeabi-v7a
+
+out=android/app/build/outputs/apk/release
+read -r apk version < <(python3 -I -c 'import json,sys; e=json.load(open(sys.argv[1]))["elements"][0]; print(e["outputFile"], e["versionName"])' "$out/output-metadata.json")
+
+# Refuse to ship an unsigned APK.
+apksigner="$(ls -d "${ANDROID_HOME:-$HOME/Android/Sdk}"/build-tools/*/apksigner | sort -V | tail -1)"
+"$apksigner" verify "$out/$apk"
+
+mkdir -p dist
+cp "$out/$apk" "dist/wlinux-$version.apk"
+echo "release: dist/wlinux-$version.apk" >&2

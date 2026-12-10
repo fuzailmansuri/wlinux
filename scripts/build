@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Run a heavy build command (cargo, gradle) under the project's global build
+# lock: 2 jobs, at most 2 CPU cores, lowest CPU and I/O priority, capped RAM.
+# Only one build runs at a time, however many agents call this.
+#
+#   scripts/build cargo test -p wlx-core
+#   (cd userland && ../scripts/build cargo build --release)
+#   scripts/build gradle assembleDebug        # runs android/gradlew
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+LOCK="$ROOT/.build.lock"
+
+[[ $# -gt 0 ]] || { echo "usage: scripts/build <cargo|gradle|cmd> [args...]" >&2; exit 2; }
+
+exec 9>"$LOCK"
+if ! flock -n 9; then
+  echo "[build] another build is running; waiting for the lock..." >&2
+  flock 9
+fi
+
+# The user's choice: 2 processors, and the laptop must never hang. Hard cap of
+# 2 cores at the lowest priority; memory throttled above 2.5 GiB, swap use
+# limited, and a build that still outgrows 3.5 GiB is stopped instead of
+# freezing the desktop.
+jobs=2
+echo "[build] 2 jobs, max 2 cores, RAM throttled above 2.5 GiB: $*" >&2
+
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$jobs}"
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
+export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
+export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/30.0.16248370}"
+
+if [[ "$1" == gradle ]]; then
+  shift
+  set -- "$ROOT/android/gradlew" -p "$ROOT/android" --no-daemon --max-workers="$jobs" "$@"
+fi
+
+if systemd-run --user --scope --quiet true 2>/dev/null; then
+  exec systemd-run --user --scope --quiet -p CPUQuota=200% -p MemoryHigh=2560M -p MemoryMax=3584M -p MemorySwapMax=1G \
+    nice -n 19 ionice -c3 "$@"
+fi
+exec nice -n 19 ionice -c3 "$@"

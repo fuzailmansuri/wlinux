@@ -1,0 +1,226 @@
+# wlinux architecture and contracts
+
+Read PLAN.md first (goals, team, phases). This file fixes the interfaces
+between the builders so they can work in parallel. Interfaces here, in
+`abi/` and in `crates/api` change only through the head.
+
+## Crates and who calls whom
+
+```
+userland/*.wasm ──imports──▶ wasi_snapshot_preview1 + lnx_proc + lnx_tty + lnx_gfx
+                                      │ served by
+crates/core (wlx-core, B1) ───────────┘  Kernel: processes, pipes, ttys, VFS, manifests
+   │ calls WindowHost (gfx)        ▲ implements TtyPort, ProcessControl
+   ▼                               │
+crates/display (wlx-display, B2)   Compositor, WindowHost, terminal windows (TtySink)
+   ▲                               ▲
+   └──────── crates/jni (wlx-jni, B5): System = Kernel + Compositor; JNI exports
+                    ▲
+android/ (Kotlin): org.wlinux.app.Native (B5) ◀── UI (B4)
+```
+
+`crates/api` (wlx-api, head) holds the traits: `WindowHost`, `Compositor`,
+`TtySink`, `TtyPort`, `ProcessControl`, `GuestEvent`, `InputEvent`, `ShellEvent`.
+`wlx-core` and `wlx-display` do not depend on each other.
+
+## Root filesystem
+
+The rootfs is a directory in the app's private storage
+(`<filesDir>/rootfs`), shipped in the APK under `assets/rootfs/` and
+extracted on first run (and on app update, without touching `/home` or `/tmp`).
+
+```
+/bin/<app>.wasm          modules (read-only to every guest)
+/bin/<command>           symlink → <app>.wasm, one per manifest command (made at install)
+/etc/apps/<app>.toml     manifests (read-only to every guest)
+/etc/profile             shell start-up (PATH=/bin, HOME=/home/user, PS1)
+/usr/share/icons/<app>.png
+/home/user               user files (rw)
+/tmp                     scratch (rw, emptied at service start)
+```
+
+Only the Android-side installer (via `Kernel::install`) writes `/bin` and `/etc/apps`.
+
+## App manifest (`/etc/apps/<app>.toml`)
+
+```toml
+name = "paint"              # [a-z0-9-]+, unique; module is /bin/<name>.wasm
+title = "Paint"             # launcher label
+version = "0.1.0"
+kind = "gui"                # gui: has windows | tui: needs a terminal, full screen | cli: terminal command
+commands = ["paint"]        # /bin symlinks; [] for launcher-only apps
+icon = "paint.png"          # in /usr/share/icons; optional
+launcher = true             # show in the app grid
+
+[grants]
+fs = [{ path = "/home/user", mode = "rw" }]   # mode: "ro" | "rw"
+gfx = true                  # may create windows (lnx_gfx)
+proc = false                # may spawn processes (lnx_proc.spawn)
+system = false              # bundled system tools only: sees "/" (ro) and all processes
+```
+
+Grant rules (enforced in wlx-core, tested by R1):
+
+1. A process sees only its `fs` paths as WASI preopens (plus "/" read-only if
+   `system`). `/`, `/bin`, `/etc` can never be granted `rw`; such grants are
+   downgraded to `ro`. No `..`, symlink or absolute path may escape a preopen.
+2. A child gets its own manifest's grants intersected with its parent's:
+   never more than the parent. Processes started by the Android UI use their
+   manifest as is.
+3. A module with no manifest (sideloaded, user chose not to grant anything)
+   runs with `fs = [{path="/home/user", mode="rw"}]`, everything else false.
+4. There is no network in v1 (WASI p1 has no sockets).
+
+Sideloaded packages are single `.wasm` files. An optional custom section
+named `wlinux.manifest` holds the TOML above; the Android UI shows its
+grants (or rule 3's defaults) for the user to approve or reduce before
+`install`. WASI p2 components are rejected with a clear message.
+
+## Runtime (wlx-core, B1)
+
+Public surface used by wlx-jni (B1 may add to it; tell the head before changing it):
+
+```rust
+pub struct KernelConfig { pub rootfs: PathBuf, pub cache_dir: PathBuf, pub windows: Arc<dyn WindowHost> }
+pub struct Kernel { .. }               // Clone or Arc; Send + Sync
+impl Kernel {
+    pub fn new(cfg: KernelConfig) -> anyhow::Result<Kernel>;
+    /// Start an app as the Android UI does (manifest grants, stdio null, logs stdout/stderr).
+    pub fn launch(&self, app: &str, args: &[String]) -> Result<Pid, Errno>;
+    /// Start `argv` (default: /bin/sh -l) as session leader of a new tty
+    /// whose output goes to `sink`. Returns the leader pid and the tty port.
+    pub fn spawn_on_tty(&self, argv: &[String], sink: Arc<dyn TtySink>, cols: u16, rows: u16)
+        -> Result<(Pid, Arc<dyn TtyPort>), Errno>;
+    pub fn kill(&self, pid: Pid, sig: u32);
+    pub fn processes(&self) -> Vec<ProcInfo>;          // pid, ppid, name, state
+    pub fn apps(&self) -> Vec<Manifest>;               // Manifest: Serialize
+    pub fn inspect_package(&self, wasm: &[u8]) -> Result<Manifest, String>;
+    pub fn install(&self, wasm: &[u8], manifest: Manifest) -> Result<(), String>;
+    pub fn uninstall(&self, app: &str) -> Result<(), String>;
+}
+impl ProcessControl for Kernel { .. }
+```
+
+Implementation notes:
+- One `Engine`: Cranelift on arm64/x86_64, Pulley on 32-bit ARM (phase 3);
+  `signals_based_traps(false)` (this also turns off Cranelift's Spectre
+  heap-hardening: a known trade-off, revisited once signals are tested with
+  ART), `memory_reservation` 64 MiB plus growth, `memory_guard_size(0)`,
+  `epoch_interruption(true)` with a ticker thread.
+- Compiled-module cache: `<cache_dir>/<sha256 of module>-<engine hash>.cwasm`,
+  read into memory and loaded with `Module::deserialize`, never `deserialize_file`.
+- One OS thread per process. Kill = epoch interrupt + wake any blocking host call
+  (pipe read, tty read, `WindowHost::wake`). Exit status 128 + signal.
+- Pipes and the tty plug into wasmtime-wasi as custom `StdinStream`/`StdoutStream`;
+  tty streams report `is_terminal() == true`.
+- Shared-state guest memory access goes through wasmtime's bounds-checked
+  accessors; any out-of-range pointer returns `LNX_EFAULT`, never panics.
+
+## Display server (wlx-display, B2)
+
+- Implements `WindowHost` (for the runtime) and `Compositor` (for wlx-jni).
+- CPU rendering into `FrameBuffer` (RGBA8888). Window contents are the last
+  presented frame, copied on `present`.
+- Phone mode: the focused window fills the surface (minus a slim status bar
+  drawn by the compositor: title, clock, back-to-home handled by Android).
+  Desktop mode: decorated floating windows (title bar, close, maximize,
+  drag to move, drag the corner to resize), a taskbar along the bottom with
+  an apps button (emits `ShellEvent::OpenLauncher`), one entry per window,
+  and a clock. Keyboard focus follows click.
+- Mode switch and `set_surface` only relayout and queue `LNX_EV_RESIZE`.
+- `WIN_FIXED_SIZE` windows are scaled with letterboxing; pointer events are
+  mapped back to frame pixels.
+- Terminal windows: `alacritty_terminal` for VT state, a built-in bitmap
+  font (no font files needed), cursor, scrollback (touch drag / wheel),
+  key → byte encoding (arrows, Ctrl-letters, Tab, Esc). Size changes call
+  `TtyPort::resize`. Touch on a terminal shows the soft keyboard (via the
+  Android side, which always forwards text/keys to the focused window).
+- Golden-image host tests: render scenes to PNG under `crates/display/tests/golden/`.
+
+## Look (shared by the compositor and the Android UI)
+
+Dark, flat, calm; Lomiri-inspired *behaviour* (edge gestures, launcher
+bar, indicator bar) with our own identity: no third-party logos or brand colours.
+
+| Token | Hex | Use |
+| --- | --- | --- |
+| background | `#15171C` | desktop / home background |
+| surface | `#20232B` | windows, panels, taskbar |
+| surface2 | `#2A2E38` | title bars, hovered items |
+| text | `#E8EAF0` | primary text |
+| muted | `#9AA0AE` | secondary text, inactive titles |
+| accent | `#4FB3A9` | focus, active window, toggles |
+| danger | `#E06C75` | close buttons, destructive actions |
+
+## JNI surface (B5 implements in crates/jni; B4 calls from Kotlin)
+
+```kotlin
+package org.wlinux.app
+object Native {
+    // Lifecycle (called by WlinuxService / DisplayActivity)
+    external fun init(rootfs: String, cacheDir: String): Unit      // idempotent
+    external fun surfaceCreated(surface: android.view.Surface, width: Int, height: Int, dpi: Int)
+    external fun surfaceChanged(width: Int, height: Int, dpi: Int)
+    external fun surfaceDestroyed()
+    // Display
+    external fun setDesktopMode(desktop: Boolean)
+    external fun isDesktopMode(): Boolean
+    external fun touch(action: Int, pointer: Int, x: Float, y: Float)   // 0 down, 1 move, 2 up
+    external fun mouse(action: Int, button: Int, x: Float, y: Float)    // 0 move, 1 down, 2 up
+    external fun scroll(dx: Float, dy: Float, x: Float, y: Float)
+    external fun key(androidKeyCode: Int, down: Boolean, metaState: Int) // mapped to evdev in Rust
+    external fun text(text: String)
+    external fun listWindows(): String          // JSON [{id, owner, title, focused}]
+    external fun focusWindow(id: Int)
+    external fun closeWindow(id: Int)
+    external fun waitShellEvent(timeoutMs: Int): String   // "" | "open_launcher" | "windows_changed"
+    // Apps and processes
+    external fun listApps(): String             // JSON array of manifests
+    external fun launch(app: String): Int       // gui: pid; cli/tui: opens a terminal running it; < 0 = -errno
+    external fun openTerminal(): Int            // new terminal window with /bin/sh; window id or -errno
+    external fun listProcesses(): String        // JSON [{pid, ppid, name, state}]
+    external fun kill(pid: Int)
+    external fun inspectPackage(path: String): String              // JSON {manifest} or {error}
+    external fun installPackage(path: String, manifestJson: String): String  // JSON {ok} or {error}
+    external fun uninstall(app: String): Boolean
+}
+```
+
+Kotlin packages: `org.wlinux.app.Native` and `org.wlinux.app.runtime.*`
+(Application, foreground `WlinuxService`, rootfs extraction) belong to B5;
+`org.wlinux.app.ui.*` (launcher, `DisplayActivity`, settings, file manager,
+sideload screen, theme) to B4.
+
+Android components (B5 declares them in `AndroidManifest.xml` and sets up
+Gradle; B4 implements the `ui` classes and owns `res/`):
+
+| Component | Owner | Role |
+| --- | --- | --- |
+| `runtime.WlinuxApp` (Application) | B5 | starts `WlinuxService` |
+| `runtime.WlinuxService` (foreground, `specialUse`) | B5 | extracts the rootfs, calls `Native.init`, keeps apps alive |
+| `ui.HomeActivity` (MAIN/LAUNCHER; also VIEW of `*.wasm` files) | B4 | Compose: home, app grid, task switcher, settings, file manager, sideload prompt, diagnostics |
+| `ui.DisplayActivity` (`singleTask`, `configChanges` as below) | B4 | the one `SurfaceView` + soft keyboard + extra-keys row + Compose overlay for the desktop-mode app grid |
+
+Gradle (B5): Kotlin via AGP 9 built-in Kotlin, Jetpack Compose (BOM,
+material3, activity-compose), cargo-ndk run from a Gradle task for all three
+ABIs, rootfs assets generated from `userland/` outputs, release signing from
+a keystore outside git.
+
+Lifecycle invariant: `Native.init` runs from `WlinuxService`, which keeps the
+process (and every Linux app) alive. `DisplayActivity` only attaches and
+detaches its `SurfaceView`; it declares `configChanges` for orientation,
+screen size, layout and density so rotation does not recreate it. Leaving
+`DisplayActivity` (Back/Home) never stops apps.
+
+## Builds and checks
+
+Always through `scripts/build` (see PLAN.md, laptop resource policy).
+
+```sh
+(cd userland && ../scripts/build cargo build --release)   # guest apps
+scripts/build cargo test --workspace                       # host crates
+scripts/build gradle assembleDebug                         # APK (runs cargo-ndk via Gradle)
+scripts/check                                              # everything a reviewer runs (B5 writes it)
+```
+
+Rust toolchain pinned to 1.100.0 (`rust-toolchain.toml`; wasmtime 51 needs ≥ 1.97).
