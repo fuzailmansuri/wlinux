@@ -252,11 +252,11 @@ fn resolve(c: Color, colors: &Colors) -> u32 {
     }
     match i {
         0..256 => palette(i),
+        256 | 267 => FG,
         257 => BG,
         258 => ACCENT,
         259..267 => dim(ANSI[i - 259]),
-        268 => dim(FG),
-        _ => FG,
+        _ => dim(FG),
     }
 }
 

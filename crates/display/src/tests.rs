@@ -3,7 +3,7 @@
 //! UPDATE_GOLDEN=1, compared otherwise).
 
 use std::path::Path;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -13,7 +13,7 @@ use wlx_api::{
 };
 
 use crate::draw::{Rect, SURFACE, rgb};
-use crate::term::{self, encode_key};
+use crate::term;
 use crate::{Display, lock};
 
 fn display() -> Arc<Display> {
@@ -156,7 +156,7 @@ impl TtyPort for FakePort {
 
 impl FakePort {
     /// Calls arrive on the display's tty thread: wait for them.
-    fn wait(&self, done: impl Fn(&PortLog) -> bool) -> MutexGuard<'_, PortLog> {
+    fn wait(&self, done: impl Fn(&PortLog) -> bool) {
         let deadline = Instant::now() + Duration::from_secs(5);
         let mut g = lock(&self.log);
         while !done(&g) {
@@ -164,7 +164,6 @@ impl FakePort {
             assert!(now < deadline, "timed out; port saw {:?}", *g);
             g = self.cv.wait_timeout(g, deadline - now).unwrap().0;
         }
-        g
     }
 }
 

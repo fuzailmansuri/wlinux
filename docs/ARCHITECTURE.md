@@ -59,6 +59,10 @@ proc = false                # may spawn processes (lnx_proc.spawn)
 system = false              # bundled system tools only: sees "/" (ro) and all processes
 ```
 
+`kind = "cli"` apps always have `launcher = false`: they run from a terminal
+(a launched CLI app's window would close the moment it exits). The launcher
+shows `gui` and `tui` apps; `tui` apps open in a terminal window.
+
 Grant rules (enforced in wlx-core, tested by R1):
 
 1. A process sees only its `fs` paths as WASI preopens (plus "/" read-only if
@@ -211,6 +215,13 @@ process (and every Linux app) alive. `DisplayActivity` only attaches and
 detaches its `SurfaceView`; it declares `configChanges` for orientation,
 screen size, layout and density so rotation does not recreate it. Leaving
 `DisplayActivity` (Back/Home) never stops apps.
+
+## Licences
+
+Third-party notices ship in the APK as `assets/licenses.txt` (B5's assets
+task concatenates every bundled licence file, starting with
+`crates/display/src/font/LICENSE-spleen`, which BSD-2-Clause requires in
+binary distributions). Settings > About > Licences shows it (B4).
 
 ## Builds and checks
 

@@ -158,19 +158,29 @@ pub trait TtyPort: Send + Sync {
 // ---------------------------------------------------------------- compositor
 
 /// Input from Android, in surface pixels.
+///
+/// Keys vs text: a printable key pressed WITHOUT Ctrl/Alt must be sent as
+/// `Text` (plus, optionally, its `Key` events, which terminals ignore for
+/// printable keys). With Ctrl or Alt held, send only `Key`, never `Text`:
+/// terminals encode Ctrl/Alt combinations from `Key`. Otherwise characters
+/// appear twice or not at all.
 #[derive(Debug, Clone, PartialEq)]
 pub enum InputEvent {
-    /// Touch: `pointer` is the Android pointer id.
+    /// Touch: `pointer` is the Android pointer id. Guests see it as
+    /// `pointer + 1`, because the ABI reserves pointer 0 for the mouse.
     TouchDown { pointer: u32, x: f32, y: f32 },
     TouchMove { pointer: u32, x: f32, y: f32 },
     TouchUp { pointer: u32, x: f32, y: f32 },
     MouseMove { x: f32, y: f32 },
     /// button: 1 left, 2 middle, 3 right.
     MouseButton { button: u32, down: bool, x: f32, y: f32 },
+    /// Scroll delta in surface pixels; `dy > 0` scrolls DOWN (content moves
+    /// up), like LNX_EV_SCROLL. Android's AXIS_VSCROLL is positive for UP and
+    /// counts notches: send `dy = -vscroll * notch_px`, `dx = hscroll * notch_px`.
     Scroll { dx: f32, dy: f32, x: f32, y: f32 },
     /// `key` is a Linux evdev KEY_* code, `mods` uses `ev::MOD_*`.
     Key { key: u32, down: bool, mods: u32 },
-    /// Committed text from the soft keyboard / IME.
+    /// Committed text from the soft keyboard / IME, or a printable key.
     Text(String),
 }
 
@@ -187,6 +197,7 @@ pub struct FrameBuffer<'a> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WindowInfo {
     pub id: WindowId,
+    /// The owning process; 0 for terminal windows (owned by the system).
     pub owner: Pid,
     pub title: String,
     pub focused: bool,

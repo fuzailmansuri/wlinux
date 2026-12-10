@@ -48,8 +48,11 @@ uint32_t lnx_window_size(uint32_t id, uint32_t *ret_width, uint32_t *ret_height)
 
 /*
  * Show a frame. The host copies the pixels, so the app may reuse the buffer
- * immediately. stride is bytes per row (>= width * 4). If width x height does
- * not match the window size, the compositor scales the frame to fit.
+ * immediately. stride is bytes per row (>= width * 4). LNX_WIN_FIXED_SIZE
+ * windows: the frame is scaled to fit (letterboxed). LNX_WIN_RESIZABLE
+ * windows: a frame whose size doesn't match the window (e.g. drawn before the
+ * app handled LNX_EV_RESIZE) is shown unscaled at the top-left, clipped, until
+ * the app presents a frame of the new size.
  * Never blocks; presenting faster than the screen refreshes just replaces the
  * pending frame.
  */
