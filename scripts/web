@@ -1,0 +1,153 @@
+#!/usr/bin/env node
+// The web version (docs/WEB.md). Node built-ins only.
+//
+//   scripts/web build          userland + display.wasm (through scripts/build), then web/rootfs/
+//   scripts/web serve [port]   static server for web/ with COOP/COEP (default port 8080)
+//   scripts/web test [args]    Playwright tests in web/tests, headless, through scripts/build
+//
+// web/rootfs/ mirrors the APK's assets/rootfs (bin/<app>.wasm, etc/apps/<app>.toml,
+// usr/share/icons/<app>.png, userland/rootfs/*) plus index.json:
+//   [{"path": "bin/sh.wasm", "size": 205314, "sha256": "<hex>"}, ...]   (paths relative to rootfs/)
+// web/licenses.txt is the APK's assets/licenses.txt (third-party notices).
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const WEB = path.join(ROOT, "web");
+const BUILD = path.join(ROOT, "scripts/build");
+
+function run(cmd, args, cwd, env = process.env) {
+  const r = spawnSync(cmd, args, { cwd, stdio: "inherit", env });
+  if (r.status !== 0) process.exit(r.status ?? 1);
+}
+
+function build() {
+  run(BUILD, ["cargo", "build", "--release"], path.join(ROOT, "userland"));
+  const wasmDir = path.join(process.env.CARGO_TARGET_DIR || path.join(ROOT, "target"), "wasm32-wasip1/release");
+
+  // web/rootfs: the same steps as the UserlandRootfs task in android/app/build.gradle.kts.
+  const userland = path.join(ROOT, "userland");
+  const rootfs = path.join(WEB, "rootfs");
+  fs.rmSync(rootfs, { recursive: true, force: true });
+  fs.mkdirSync(rootfs, { recursive: true });
+  fs.cpSync(path.join(userland, "rootfs"), rootfs, { recursive: true });
+  const apps = fs.readdirSync(userland).filter((d) => fs.existsSync(path.join(userland, d, "app.toml"))).sort();
+  let packed = 0;
+  for (const name of apps) {
+    const wasm = path.join(wasmDir, `${name}.wasm`);
+    if (!fs.existsSync(wasm)) {
+      console.warn(`rootfs: ${wasm} was not built; leaving out ${name}`);
+      continue;
+    }
+    copy(wasm, path.join(rootfs, `bin/${name}.wasm`));
+    copy(path.join(userland, name, "app.toml"), path.join(rootfs, `etc/apps/${name}.toml`));
+    const icon = path.join(userland, name, "icon.png");
+    if (fs.existsSync(icon)) copy(icon, path.join(rootfs, `usr/share/icons/${name}.png`));
+    packed++;
+  }
+  console.log(`rootfs: ${packed} of ${apps.length} apps packed`);
+
+  const index = walk(rootfs).map((p) => {
+    const bytes = fs.readFileSync(path.join(rootfs, p));
+    return { path: p, size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+  });
+  fs.writeFileSync(path.join(rootfs, "index.json"), JSON.stringify(index, null, 1) + "\n");
+  console.log(`rootfs: index.json lists ${index.length} files`);
+
+  // The font's BSD-2 licence must ship with binaries; then the other notices (as the APK),
+  // then alacritty_terminal's full Apache-2.0 text (both are compiled into display.wasm).
+  const notices = ["crates/display/src/font/LICENSE-spleen", "android/app/third-party-notices.txt", "third_party/alacritty_terminal/LICENSE-APACHE"];
+  fs.writeFileSync(path.join(WEB, "licenses.txt"), notices.map((f) => fs.readFileSync(path.join(ROOT, f), "utf8")).join("\n"));
+
+  // display.wasm (W2's crate, its own cargo workspace).
+  const displayToml = path.join(WEB, "display/Cargo.toml");
+  if (fs.existsSync(displayToml)) {
+    run(BUILD, ["cargo", "build", "--release", "--target", "wasm32-wasip1"], path.dirname(displayToml));
+    const name = fs.readFileSync(displayToml, "utf8").match(/^name\s*=\s*"([^"]+)"/m)[1].replaceAll("-", "_");
+    fs.copyFileSync(path.join(wasmDir, `${name}.wasm`), path.join(WEB, "display/display.wasm"));
+  } else {
+    console.warn("web: web/display/Cargo.toml not found; display.wasm not built");
+  }
+}
+
+function copy(from, to) {
+  fs.mkdirSync(path.dirname(to), { recursive: true });
+  fs.copyFileSync(from, to);
+}
+
+/** Files under dir, relative, with "/" separators, sorted. */
+function walk(dir, prefix = "") {
+  return fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1)).flatMap((e) => {
+    const rel = prefix + e.name;
+    return e.isDirectory() ? walk(path.join(dir, e.name), rel + "/") : [rel];
+  });
+}
+
+const TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json",
+  ".webmanifest": "application/manifest+json",
+  ".wasm": "application/wasm",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".txt": "text/plain; charset=utf-8",
+  ".toml": "text/plain; charset=utf-8",
+};
+
+/** WEB_BARE=1 leaves out COOP/COEP, like a plain static host: then web/sw.js must add them. */
+function serve(port = 8080) {
+  const bare = process.env.WEB_BARE === "1";
+  const server = http.createServer((req, res) => {
+    let file;
+    try {
+      file = path.join(WEB, path.normalize(decodeURIComponent(new URL(req.url, "http://x").pathname)));
+    } catch {
+      file = null;
+    }
+    if (file && fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
+    if (!file || !file.startsWith(WEB + path.sep) || !fs.existsSync(file) || (req.method !== "GET" && req.method !== "HEAD")) {
+      res.writeHead(404).end("not found\n");
+      return;
+    }
+    const stat = fs.statSync(file);
+    const headers = {
+      "Content-Type": TYPES[path.extname(file)] || "application/octet-stream",
+      "Content-Length": stat.size,
+      "Cache-Control": "no-cache",
+      "Last-Modified": stat.mtime.toUTCString(),
+    };
+    if (!bare) {
+      headers["Cross-Origin-Opener-Policy"] = "same-origin";
+      headers["Cross-Origin-Embedder-Policy"] = "require-corp";
+    }
+    res.writeHead(200, headers);
+    if (req.method === "HEAD") res.end();
+    else fs.createReadStream(file).pipe(res);
+  });
+  // Loopback only: a service worker (and so cross-origin isolation) needs localhost or https anyway.
+  server.listen(port, "127.0.0.1", () => console.log(`web: serving ${WEB} at http://127.0.0.1:${port}/${bare ? " (no COOP/COEP headers)" : ""}`));
+}
+
+function test(args) {
+  const dir = path.join(WEB, "tests");
+  if (!fs.existsSync(path.join(dir, "node_modules/@playwright/test"))) run("npm", ["install", "--no-audit", "--no-fund"], dir);
+  // A no-op when the pinned Playwright's Chromium is already in ~/.cache/ms-playwright.
+  run("npx", ["playwright", "install", "chromium"], dir);
+  run(BUILD, ["npx", "playwright", "test", ...args], dir);
+}
+
+const [cmd, ...rest] = process.argv.slice(2);
+if (cmd === "build") build();
+else if (cmd === "serve") serve(Number(rest[0] || 8080));
+else if (cmd === "test") test(rest);
+else {
+  console.error("usage: scripts/web build | serve [port] | test [playwright args]");
+  process.exit(2);
+}

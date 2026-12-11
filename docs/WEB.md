@@ -56,7 +56,8 @@ main thread (W3)          kernel worker (W1)                    guest workers (W
 
 `new Worker("kernel/kernel.js", {type: "module"})`. Requests are
 `{id, op, args}`, answered by `{id, result}` or `{id, error}`. The ops are
-the JNI surface of docs/ARCHITECTURE.md, same names and same JSON results:
+the JNI surface of docs/ARCHITECTURE.md, same names, with the JNI's JSON
+results as plain structured-clone values (not JSON strings):
 
 - `init {width, height, dpi}`: loads the rootfs (see below), restores
   /home/user and sideloaded apps from IndexedDB, then answers.
@@ -68,9 +69,21 @@ the JNI surface of docs/ARCHITECTURE.md, same names and same JSON results:
   The key/text rule is the InputEvent rule in crates/api.
 - `listWindows`, `focusWindow {id}`, `closeWindow {id}`.
 - `listApps`, `launch {app}`, `openTerminal`, `listProcesses`, `kill {pid}`.
+  `launch` and `openTerminal` answer a number, -errno when below 0 (`launch`
+  gives the pid; the process is named after the app). `listProcesses` →
+  `[{pid, ppid, name, state: "running"|"zombie"}]`.
 - `inspectPackage {bytes}`, `installPackage {bytes, manifestJson}`, `uninstall {app}`.
 - Files page: `fsList {path}`, `fsRead {path}` (bytes), `fsWrite {path, bytes}`,
   `fsMkdir {path}`, `fsRename {from, to}`, `fsDelete {path}`. Paths must be inside /home/user.
+  `fsList` → `[{name, dir, link, size, mtime}]`, `mtime` in ms since the epoch.
+- `flush`: answers `null` once every change so far is committed to IndexedDB,
+  or `{error}` if a write failed (for example, storage is full)
+  (guest writes are saved 50 ms after they happen). The UI calls it on
+  `visibilitychange` to hidden and on `pagehide`, because iOS can kill a
+  home-screen app without further warning.
+
+Tests only: `kernel.js?trace=tty` also pushes `{event: "tty", id, bytes}` with
+each terminal's output and `{event: "tty", id, hangup: true}`.
 
 Pushed by the kernel worker without a request:
 - `{event: "frame", width, height, pixels}`: RGBA, `pixels` an ArrayBuffer
@@ -136,14 +149,24 @@ later call would trap too. The kernel does not retry or reload it; it posts
 `scripts/web build` lays out `web/rootfs/` like the APK's assets
 (`bin/<app>.wasm`, `etc/apps/<app>.toml`, `etc/profile`, `etc/motd`,
 `usr/share/icons/<app>.png`) plus `web/rootfs/index.json` listing every file
-with its size and sha256. The kernel fetches them at `init` (the service
+with its size and sha256 (`[{"path": "bin/sh.wasm", "size": n, "sha256": "hex"}]`,
+paths relative to `rootfs/`). The kernel fetches them at `init` (the service
 worker caches them for offline use). /home/user and sideloaded apps persist
 in IndexedDB; /tmp is in memory only.
 
 ## Checks (phase 4 is done when)
 
+Run them with:
+- `scripts/web build`
+- `scripts/build node --test 'web/kernel/test/*.test.mjs'`
+  - Use this glob form: Node 24 rejects a directory.
+  - `kernel.test.mjs` needs `t.wasm` from `scripts/build cargo test -p wlx-core`.
+- `scripts/build node web/display/test.mjs`
+- `scripts/web test`
+
 Headless Chromium (Playwright) against `scripts/web serve`:
-the page is crossOriginIsolated, the launcher shows the six apps, a terminal
+the page is crossOriginIsolated, `listApps` and Settings show the six apps
+(All apps adds Terminal, Files and Settings, as on the APK), a terminal
 runs `ls /bin | wc -l` (100) and `echo hi > f; cat f`, a file written in
 /home/user survives a reload, Brookbend opens and a tap changes its move
 count, desktop mode keeps the game's state, and a sideloaded `.wasm` shows its

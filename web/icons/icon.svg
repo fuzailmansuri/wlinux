@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <!-- Our own mark (a prompt) in the Look palette, as android/.../drawable/ic_launcher.xml.
+       Full-bleed background: iOS and maskable icons apply their own rounding. -->
+  <rect width="48" height="48" fill="#20232B"/>
+  <path fill="#4FB3A9" d="M13,15l2.8,-2.8 9.8,9.8 -9.8,9.8 -2.8,-2.8 7,-7z"/>
+  <path fill="#4FB3A9" d="M26,31h11v4h-11z"/>
+</svg>

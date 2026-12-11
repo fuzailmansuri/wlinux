@@ -13,5 +13,6 @@ android/keystore.properties
 # web build outputs
 web/rootfs/
 web/display/display.wasm
+web/licenses.txt
 web/tests/node_modules/
 web/tests/test-results/
