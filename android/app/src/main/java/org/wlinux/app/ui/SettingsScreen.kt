@@ -77,6 +77,8 @@ private fun SettingsMain(
     val scope = rememberCoroutineScope()
     var uninstalling by remember { mutableStateOf<AppInfo?>(null) }
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
+    // Apps shipped in the APK (the terminal needs sh and coreutils) cannot be uninstalled.
+    val bundled = remember { context.assets.list("rootfs/etc/apps").orEmpty().map { it.removeSuffix(".toml") }.toSet() }
 
     Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
         TopBar("Settings", onBack)
@@ -85,7 +87,9 @@ private fun SettingsMain(
             item { DesktopModeRow() }
             item { SectionHeader("Apps") }
             item { ActionRow("Install a package", "Choose a .wasm file", onInstall) }
-            items(apps, key = { it.name }) { app -> AppRow(app) { uninstalling = app } }
+            items(apps, key = { it.name }) { app ->
+                AppRow(app, onUninstall = if (app.name in bundled) null else ({ uninstalling = app }))
+            }
             item { SectionHeader("Diagnostics") }
             item { ActionRow("App log", "View, copy or share this app's log") { onPage(SettingsPage.LOG) } }
             item { SectionHeader("About") }
@@ -145,7 +149,7 @@ private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun AppRow(app: AppInfo, onUninstall: () -> Unit) {
+private fun AppRow(app: AppInfo, onUninstall: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(app.title)
@@ -156,7 +160,9 @@ private fun AppRow(app: AppInfo, onUninstall: () -> Unit) {
             )
             Text("Can use: ${app.grants.summary()}", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
         }
-        IconButton(onUninstall) { Icon(painterResource(R.drawable.ic_delete), "Uninstall ${app.title}", tint = Wl.danger) }
+        if (onUninstall != null) {
+            IconButton(onUninstall) { Icon(painterResource(R.drawable.ic_delete), "Uninstall ${app.title}", tint = Wl.danger) }
+        }
     }
 }
 

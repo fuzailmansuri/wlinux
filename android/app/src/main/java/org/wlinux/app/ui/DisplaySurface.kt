@@ -2,6 +2,7 @@ package org.wlinux.app.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.text.InputType
 import android.view.InputDevice
 import android.view.KeyCharacterMap
@@ -91,6 +92,8 @@ class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceVie
         holder.addCallback(this)
         isFocusable = true
         isFocusableInTouchMode = true
+        // Android 8+ greys the whole focused view after keyboard input otherwise.
+        if (Build.VERSION.SDK_INT >= 26) defaultFocusHighlightEnabled = false
         contentDescription = "Linux display"
     }
 

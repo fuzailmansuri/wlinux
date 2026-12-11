@@ -117,7 +117,11 @@ fun SideloadScreen(uri: Uri, onDone: () -> Unit) {
                     val answer = withContext(Dispatchers.IO) { Native.installPackage(s.file.path, manifest.toString()) }
                     file.delete()
                     val error = errorOf(answer)
-                    state = if (error == null) Sideload.Done(true, "${s.app.title} is installed. Find it in All apps.")
+                    state = if (error == null) Sideload.Done(
+                        true,
+                        if (s.app.launcher) "${s.app.title} is installed. Find it in All apps."
+                        else "${s.app.title} is installed. Run it in the Terminal: ${s.app.name}",
+                    )
                     else Sideload.Done(false, "Not installed: $error")
                 }
             }

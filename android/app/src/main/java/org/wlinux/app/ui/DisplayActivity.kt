@@ -77,6 +77,8 @@ class DisplayActivity : ComponentActivity() {
     private lateinit var surface: DisplaySurface
     private var keyboardShown by mutableStateOf(false)
     private var launcherShown by mutableStateOf(false)
+    /** Read on start: the mode only changes in Settings, another activity. */
+    private var desktopMode by mutableStateOf(false)
     /** Bumped on every stop, ending that start's shell-event thread. */
     private val listenerGeneration = AtomicInteger()
     /** Whether a window was seen since the activity opened: until then an empty window
@@ -100,6 +102,7 @@ class DisplayActivity : ComponentActivity() {
         super.onStart()
         // Android may restore this activity in a fresh process whose WlinuxApp could not start it.
         WlinuxService.start(this)
+        if (WlinuxService.state.value == WlinuxService.State.Ready) desktopMode = Native.isDesktopMode()
         val generation = listenerGeneration.incrementAndGet()
         thread(name = "wlinux-shell-events") {
             while (listenerGeneration.get() == generation) {
@@ -184,7 +187,10 @@ class DisplayActivity : ComponentActivity() {
     @Composable
     private fun Screen() {
         val status by WlinuxService.state.collectAsState()
-        LaunchedEffect(status) { surface.coreReady = status == WlinuxService.State.Ready }
+        LaunchedEffect(status) {
+            surface.coreReady = status == WlinuxService.State.Ready
+            desktopMode = surface.coreReady && Native.isDesktopMode()
+        }
         BackHandler {
             if (launcherShown) launcherShown = false else goHome()
         }
@@ -196,7 +202,9 @@ class DisplayActivity : ComponentActivity() {
                     if (!keyboardShown) {
                         IconButton(
                             { setKeyboard(true) },
-                            Modifier.align(Alignment.BottomEnd).padding(8.dp).size(40.dp)
+                            // Desktop mode: above the compositor's 40dp taskbar and its clock.
+                            Modifier.align(Alignment.BottomEnd)
+                                .padding(end = 8.dp, bottom = if (desktopMode) 48.dp else 8.dp).size(40.dp)
                                 .clip(CircleShape).background(Wl.surface.copy(alpha = 0.7f)),
                         ) {
                             Icon(painterResource(R.drawable.ic_keyboard), "Show keyboard", tint = Wl.muted)
