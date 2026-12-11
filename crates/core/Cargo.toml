@@ -10,3 +10,11 @@ wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 anyhow.workspace = true
 log.workspace = true
+# All already in the dependency tree of wasmtime / wasmtime-wasi, except toml.
+serde = { version = "1", features = ["derive"] }
+toml = "1.2"
+sha2 = "0.10"
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }
+rustix = { version = "1", features = ["fs"] }
+tokio = { version = "1", default-features = false, features = ["io-util"] }
+bytes = "1"

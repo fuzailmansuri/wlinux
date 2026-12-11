@@ -1,0 +1,21 @@
+# Test guests for crates/core/tests/kernel.rs, built for wasm32-wasip1 by
+# that test (its own target dir: target/core-test-guests). Not a member of
+# the root workspace.
+[package]
+name = "wlx-core-test-guests"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "t"
+path = "src/main.rs"
+
+[workspace]
+
+[profile.release]
+opt-level = "s"
+strip = true
+lto = true
+codegen-units = 1
+panic = "abort"
