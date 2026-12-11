@@ -41,6 +41,7 @@
 
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
+#[cfg(not(target_family = "wasm"))]
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -88,6 +89,9 @@ pub struct Display {
     redraw: Mutex<Redraw>,
     redraw_cv: Condvar,
     tty: Sender<TtyCmd>,
+    /// No threads on the web: tty commands wait here for `run_tty_commands`.
+    #[cfg(target_family = "wasm")]
+    tty_queue: Mutex<mpsc::Receiver<TtyCmd>>,
     procs: Mutex<Option<Arc<dyn ProcessControl>>>,
     clock: fn() -> String,
 }
@@ -101,13 +105,16 @@ struct Redraw {
 impl Display {
     fn with_clock(clock: fn() -> String) -> Arc<Display> {
         let (tx, rx) = mpsc::channel::<TtyCmd>();
-        let spawned = thread::Builder::new().name("wlx-tty".into()).spawn(move || {
-            for cmd in rx {
-                cmd.run();
+        #[cfg(not(target_family = "wasm"))]
+        {
+            let spawned = thread::Builder::new().name("wlx-tty".into()).spawn(move || {
+                for cmd in rx {
+                    cmd.run();
+                }
+            });
+            if let Err(e) = spawned {
+                log::error!("wlx-display: cannot start the tty thread: {e}");
             }
-        });
-        if let Err(e) = spawned {
-            log::error!("wlx-display: cannot start the tty thread: {e}");
         }
         Arc::new_cyclic(|me| Display {
             me: me.clone(),
@@ -117,9 +124,29 @@ impl Display {
             redraw: Mutex::new(Redraw { dirty: true, clock: String::new() }),
             redraw_cv: Condvar::new(),
             tty: tx,
+            #[cfg(target_family = "wasm")]
+            tty_queue: Mutex::new(rx),
             procs: Mutex::new(None),
             clock,
         })
+    }
+
+    /// The web host's display: it supplies the local time, which WASI lacks.
+    #[cfg(target_family = "wasm")]
+    pub fn new_with_clock(clock: fn() -> String) -> Arc<Display> {
+        Display::with_clock(clock)
+    }
+
+    /// The web host's stand-in for the tty thread: it calls this after every
+    /// call into the display. Runs the queued `TtyPort` calls with no
+    /// display lock held.
+    #[cfg(target_family = "wasm")]
+    pub fn run_tty_commands(&self) {
+        loop {
+            let next = lock(&self.tty_queue).try_recv();
+            let Ok(cmd) = next else { break };
+            cmd.run();
+        }
     }
 
     /// Lets the display kill an app that ignores a second close request.

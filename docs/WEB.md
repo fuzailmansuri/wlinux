@@ -85,28 +85,37 @@ The main thread chooses the surface: canvas CSS size × `min(devicePixelRatio, 2
 ## Kernel worker <-> display (W1 calls, W2 implements)
 
 `web/display/display.js` exports `async function loadDisplay(url)` returning a
-`Display` whose methods never block:
+`Display` whose methods never block. Pass
+`new URL("../display/display.wasm", import.meta.url)` as `url`.
 
 - `setSurface(width, height, dpi)`, `setMode("phone"|"desktop")`, `mode()`.
 - `input(ev)`: `ev` is one of `{type:"key", code (KeyboardEvent.code), down, mods}`,
   `{type:"text", text}`, `{type:"touch", action, pointer, x, y}`,
   `{type:"mouse", action, button, x, y}`, `{type:"scroll", dx, dy, x, y}`.
+  `action` is the JNI integer: touch 0 down, 1 move, 2 up; mouse 0 move, 1 down, 2 up.
   The KeyboardEvent.code → evdev mapping lives here.
 - `render(force)` → `{width, height, pixels: Uint8Array}` (a copy) or `null` if nothing changed.
+  There is no `wait_dirty` on the web: the kernel calls `render(false)` on a
+  timer (the clock, new terminal output); it is cheap when nothing changed.
 - Guest windows (the lnx_gfx host side; same rules as `WindowHost`):
   `createWindow(owner, title, w, h, flags)` → id or -errno, `destroyWindow(owner, id)`,
   `setTitle(owner, id, title)`, `windowSize(owner, id)` → `[w, h]` or -errno,
   `present(owner, id, bytes, w, h, stride)` → 0 or -errno,
   `pollEvent(owner)` → `Uint8Array(32)` (lnx_event_t) or `null`,
-  `processExited(owner)`, `displayInfo()` → `{width, height, dpi, mode}`.
+  `processExited(owner)`, `displayInfo()` → `{width, height, dpi, mode}` where
+  `mode` is the LNX_MODE_* number (0 phone, 1 desktop), ready for `lnx_display_info`.
 - Terminals: `createTerminal(title)` → window id; `terminalSize(id)` → `[cols, rows]`;
   `termOutput(id, bytes)`, `termHangup(id)`.
-- Queues the kernel drains after every `input`/`render` call:
+- Queues the kernel drains after every call into the display (not only
+  `input`/`render`: `createTerminal` queues the first size, `termOutput` can
+  queue replies as tty input, `setSurface`/`setMode` queue resizes, window
+  calls queue wakes):
   `takeTtyInput()` → `[{id, bytes}]` (typed into terminal `id`, already encoded),
   `takeTtyResize()` → `[{id, cols, rows}]`, `takeTtyClose()` → `[id]`,
   `takeKills()` → `[{pid, sig}]` (from closing an app window twice),
   `takeShellEvents()` → `["open_launcher" | "windows_changed" | "show_keyboard"]`,
-  `takeWakes()` → `[owner]` (a guest blocked in `poll_event` should re-poll).
+  `takeWakes()` → `[owner]` (a guest blocked in `poll_event` should re-poll;
+  it may over-report, so a re-poll can find nothing).
 - `windows()` → `[{id, owner, title, focused}]`, `focus(id)`, `close(id)`.
 
 The wasm is built from `crates/display` (one display server for both

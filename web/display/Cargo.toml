@@ -1,0 +1,33 @@
+# The wlinux display server (crates/display) built for the web as a WASI
+# reactor (display.wasm), driven by display.js from the kernel worker.
+# Its own workspace, so the Android build and its Cargo.lock are untouched.
+#
+#   (cd web/display && ../../scripts/build cargo build --release --target wasm32-wasip1)
+#   -> target/wasm32-wasip1/release/wlx_display_web.wasm (copy to web/display/display.wasm)
+[workspace]
+resolver = "3"
+
+[package]
+name = "wlx-display-web"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wlx-api = { path = "../../crates/api" }
+wlx-display = { path = "../../crates/display" }
+
+# alacritty_terminal 0.26 does not build for wasm as published (polling, pty):
+# use the copy with those parts gated off (third_party/alacritty_terminal/WLINUX-PATCH.md).
+[patch.crates-io]
+alacritty_terminal = { path = "../../third_party/alacritty_terminal" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
