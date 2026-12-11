@@ -1,1 +1,0 @@
-{"rustc":16696009966390864400,"features":"[]","declared_features":"[]","target":15552864311439102427,"profile":17672942494452627365,"path":13687427291442059477,"deps":[],"local":[{"CheckDepInfo":{"dep_info":"wasm32-wasip1/debug/.fingerprint/hello-b15c493cc402e921/dep-bin-hello","checksum":false}}],"rustflags":[],"config":8247474407144887393,"compile_kind":4516028974012260856}

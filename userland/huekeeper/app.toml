@@ -1,0 +1,13 @@
+name = "huekeeper"
+title = "Hue Keeper"
+version = "0.1.0"
+kind = "gui"
+commands = ["huekeeper"]
+icon = "huekeeper.png"
+launcher = true
+
+[grants]
+fs = []
+gfx = true
+proc = false
+system = false

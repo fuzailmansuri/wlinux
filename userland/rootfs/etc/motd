@@ -1,0 +1,3 @@
+Welcome to wlinux. Every program here runs in its own WebAssembly sandbox.
+Type 'help' for shell builtins, 'ls /bin' for commands.
+

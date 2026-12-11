@@ -1,0 +1,15 @@
+name = "sh"
+title = "Shell"
+version = "0.1.0"
+kind = "cli"
+commands = ["sh"]
+icon = "sh.png"
+launcher = false
+
+[grants]
+fs = [{ path = "/home/user", mode = "rw" }, { path = "/tmp", mode = "rw" }]
+# gfx only so that GUI apps started from a terminal (imgview pic.png) keep it:
+# a child gets its own grants intersected with its parent's. sh never draws.
+gfx = true
+proc = true
+system = true

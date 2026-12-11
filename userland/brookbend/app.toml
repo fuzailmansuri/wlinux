@@ -1,0 +1,13 @@
+name = "brookbend"
+title = "Brookbend"
+version = "0.1.0"
+kind = "gui"
+commands = ["brookbend"]
+icon = "brookbend.png"
+launcher = true
+
+[grants]
+fs = []
+gfx = true
+proc = false
+system = false

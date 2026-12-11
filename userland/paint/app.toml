@@ -1,0 +1,13 @@
+name = "paint"
+title = "Paint"
+version = "0.1.0"
+kind = "gui"
+commands = ["paint"]
+icon = "paint.png"
+launcher = true
+
+[grants]
+fs = [{ path = "/home/user", mode = "rw" }]
+gfx = true
+proc = false
+system = false

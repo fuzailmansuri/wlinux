@@ -1,0 +1,13 @@
+name = "imgview"
+title = "Images"
+version = "0.1.0"
+kind = "gui"
+commands = ["imgview"]
+icon = "imgview.png"
+launcher = true
+
+[grants]
+fs = [{ path = "/home/user", mode = "ro" }]
+gfx = true
+proc = false
+system = false

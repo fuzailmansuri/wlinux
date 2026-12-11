@@ -1,0 +1,13 @@
+name = "coreutils"
+title = "Core utilities"
+version = "0.1.0"
+kind = "cli"
+commands = ["[", "arch", "b2sum", "base32", "base64", "basename", "basenc", "cat", "cksum", "clear", "comm", "cp", "csplit", "cut", "date", "dd", "dir", "dircolors", "dirname", "du", "echo", "env", "expand", "expr", "factor", "false", "find", "fmt", "fold", "grep", "head", "hostid", "hostname", "join", "kill", "link", "ln", "ls", "md5sum", "mkdir", "mktemp", "mv", "nl", "nproc", "numfmt", "od", "paste", "pathchk", "pr", "printenv", "printf", "ps", "ptx", "pwd", "readlink", "realpath", "rm", "rmdir", "seq", "sha1sum", "sha224sum", "sha256sum", "sha384sum", "sha512sum", "shred", "shuf", "sleep", "sort", "split", "sum", "tac", "tail", "tee", "test", "touch", "tr", "true", "truncate", "tsort", "tty", "uname", "unexpand", "uniq", "unlink", "vdir", "wc", "which", "whoami", "yes"]
+icon = "coreutils.png"
+launcher = false
+
+[grants]
+fs = [{ path = "/home/user", mode = "rw" }, { path = "/tmp", mode = "rw" }]
+gfx = false
+proc = false
+system = true

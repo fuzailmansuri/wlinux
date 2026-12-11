@@ -6,7 +6,8 @@ use crate::sys::{self, RawDisplayInfo, RawEvent};
 
 /// The app redraws at whatever size it is given.
 pub const RESIZABLE: u32 = 1;
-/// The app always presents its own size; the compositor scales it to fit.
+/// The compositor scales the app's frame to fit (letterboxed); pointer
+/// coordinates arrive in frame pixels.
 pub const FIXED_SIZE: u32 = 2;
 
 pub const MOD_SHIFT: u32 = 1;
@@ -154,8 +155,8 @@ impl Window {
         Ok((w, h))
     }
 
-    /// Show the canvas (the host copies it). A canvas smaller than the window
-    /// is scaled up by the compositor.
+    /// Show the canvas (the host copies it). FIXED_SIZE windows scale it to
+    /// fit; RESIZABLE windows show it unscaled, so present the window's size.
     pub fn present(&self, c: &Canvas) -> Result<(), Errno> {
         let bytes = c.as_bytes();
         // SAFETY: bytes covers height rows of width * 4 bytes.

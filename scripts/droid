@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Drive the test emulator (scripts/emulator start) for on-device checks. Head-owned.
+#
+#   scripts/droid install <apk>         install (replacing) the APK
+#   scripts/droid start                 open the wlinux home screen
+#   scripts/droid tap "<label>"         tap the UI node whose text or content
+#                                       description equals <label>
+#   scripts/droid tapxy <x> <y>         tap screen coordinates
+#   scripts/droid type "<text>"         type text as key presses (focused view)
+#   scripts/droid key <KEYCODE_NAME>    e.g. ENTER, BACK, DEL, TAB
+#   scripts/droid shot <out.png>        screenshot
+#   scripts/droid labels                list tappable labels on screen
+#   scripts/droid log                   this app's logcat (tag wlinux + crashes)
+set -euo pipefail
+
+ADB="${ANDROID_HOME:-$HOME/Android/Sdk}/platform-tools/adb"
+PKG=org.wlinux.app
+
+dump() {
+  "$ADB" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  "$ADB" shell cat /sdcard/ui.xml
+}
+
+case "${1:-}" in
+install) "$ADB" install -r "$2" | tail -1 ;;
+start) "$ADB" shell monkey -p "$PKG" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 && echo started ;;
+tapxy) "$ADB" shell input tap "$2" "$3" ;;
+tap)
+  xy=$(dump | python3 -c '
+import re, sys
+want = sys.argv[1]
+for node in re.findall(r"<node [^>]*>", sys.stdin.read()):
+    attrs = dict(re.findall(r"([\w-]+)=\"([^\"]*)\"", node))
+    if want in (attrs.get("text"), attrs.get("content-desc")):
+        x1, y1, x2, y2 = map(int, re.findall(r"\d+", attrs["bounds"]))
+        print((x1 + x2) // 2, (y1 + y2) // 2)
+        break
+' "$2")
+  [[ -n "$xy" ]] || { echo "no node labelled '$2' (try: scripts/droid labels)" >&2; exit 1; }
+  "$ADB" shell input tap $xy
+  ;;
+labels)
+  dump | grep -oE '(text|content-desc)="[^"]+"' | sort -u
+  ;;
+type)
+  # `input text` wants %s for spaces; quote for the device shell.
+  t=${2// /%s}
+  "$ADB" shell "input text '${t//\'/}'"
+  ;;
+key) "$ADB" shell input keyevent "KEYCODE_$2" ;;
+shot) "$ADB" exec-out screencap -p > "$2" && echo "$2" ;;
+log)
+  pid=$("$ADB" shell pidof "$PKG" | tr -d '\r' || true)
+  if [[ -n "$pid" ]]; then "$ADB" logcat -d --pid="$pid" | tail -200
+  else "$ADB" logcat -d -s wlinux AndroidRuntime DEBUG | tail -200; fi
+  ;;
+*) sed -n 2,14p "$0" >&2; exit 2 ;;
+esac

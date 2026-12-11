@@ -1,4 +1,4 @@
-/target/
+target/
 .build.lock
 android/.gradle/
 android/build/
