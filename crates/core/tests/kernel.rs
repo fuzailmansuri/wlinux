@@ -278,6 +278,21 @@ impl WindowHost for FakeWindows {
     }
 }
 
+#[test]
+fn warm_cache_compiles_installed_apps_once() {
+    let root = base().join("warm-cache");
+    let cache = base().join("warm-cache-modules");
+    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(&cache);
+    let k = new_kernel(&root, &cache, Arc::default());
+    install_apps(&k); // five apps, one module
+    k.warm_cache();
+    assert_eq!(k.modules_compiled(), 1);
+    let again = new_kernel(&root, &cache, Arc::default());
+    again.warm_cache();
+    assert_eq!(again.modules_compiled(), 0, "the second start loads from the cache");
+}
+
 // ------------------------------------------------------------ processes
 
 #[test]

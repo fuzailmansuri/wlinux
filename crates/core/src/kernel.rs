@@ -274,6 +274,16 @@ impl KernelInner {
             .unwrap_or_else(Grants::unknown_module)
     }
 
+    /// Compiles every installed app into the module cache, so no first run
+    /// waits for the compiler (coreutils takes about 10 s on a phone).
+    pub fn warm_cache(&self) {
+        for m in self.apps() {
+            if let Ok(wasm) = self.read_module(&format!("/bin/{}.wasm", m.name)) {
+                let _ = self.module(&wasm);
+            }
+        }
+    }
+
     pub fn apps(&self) -> Vec<Manifest> {
         let Ok(dir) = std::fs::read_dir(self.rootfs.join("etc/apps")) else {
             return Vec::new();

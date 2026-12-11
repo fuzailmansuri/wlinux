@@ -24,6 +24,11 @@ impl System {
         let kernel = Arc::new(Kernel::new(KernelConfig { rootfs, cache_dir, windows: display.clone() })?);
         // Closing an app window twice kills an app that ignores LNX_EV_CLOSE.
         display.set_process_control(kernel.clone());
+        // Compile the apps now, so the first `ls` does not wait ~10 s for the compiler.
+        let k = kernel.clone();
+        if let Err(e) = std::thread::Builder::new().name("wlx-warm".into()).spawn(move || k.warm_cache()) {
+            log::warn!("cannot start the cache warmer: {e}");
+        }
         Ok(System { kernel, display })
     }
 

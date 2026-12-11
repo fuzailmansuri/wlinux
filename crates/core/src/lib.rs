@@ -87,6 +87,12 @@ impl Kernel {
         self.k.apps()
     }
 
+    /// Compiles every installed app into the cache (blocking: call it on
+    /// a background thread at start-up).
+    pub fn warm_cache(&self) {
+        self.k.warm_cache()
+    }
+
     /// The manifest embedded in the package (custom section
     /// `wlinux.manifest`), or a default one. Errors explain why the file
     /// is not a runnable wasm32-wasip1 command.
