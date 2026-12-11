@@ -55,20 +55,22 @@ object Native {
     /** Committed text from the soft keyboard / IME, for the focused window ("\n" = Enter). */
     external fun text(text: String)
 
+    // String results are null only if the core failed (it logs why).
+
     /** JSON `[{"id", "owner", "title", "focused"}]`. */
-    external fun listWindows(): String
+    external fun listWindows(): String?
 
     external fun focusWindow(id: Int)
 
     external fun closeWindow(id: Int)
 
-    /** "" (timeout), "open_launcher" or "windows_changed". Blocks up to [timeoutMs]. */
-    external fun waitShellEvent(timeoutMs: Int): String
+    /** "" (timeout), "open_launcher", "windows_changed" or "show_keyboard". Blocks up to [timeoutMs]. */
+    external fun waitShellEvent(timeoutMs: Int): String?
 
     // ------------------------------------------------ apps and processes
 
     /** JSON array of app manifests (docs/ARCHITECTURE.md, "App manifest"). */
-    external fun listApps(): String
+    external fun listApps(): String?
 
     /** gui app: starts it and returns its pid; cli/tui app: opens a terminal running it
      *  and returns the pid. < 0 = -errno. Blocks (the first run compiles the module). */
@@ -78,16 +80,16 @@ object Native {
     external fun openTerminal(): Int
 
     /** JSON `[{"pid", "ppid", "name", "state"}]`. */
-    external fun listProcesses(): String
+    external fun listProcesses(): String?
 
     external fun kill(pid: Int)
 
     /** Reads the .wasm at [path]: JSON `{"manifest": {...}}` or `{"error": "..."}`. Blocks. */
-    external fun inspectPackage(path: String): String
+    external fun inspectPackage(path: String): String?
 
     /** Installs the .wasm at [path] with the (user-approved) manifest JSON:
      *  `{"ok": true}` or `{"error": "..."}`. Blocks. */
-    external fun installPackage(path: String, manifestJson: String): String
+    external fun installPackage(path: String, manifestJson: String): String?
 
     external fun uninstall(app: String): Boolean
 }

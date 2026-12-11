@@ -67,7 +67,7 @@ fun parseApp(o: JSONObject): AppInfo {
     )
 }
 
-private fun <T> parseList(json: String, item: (JSONObject) -> T): List<T> = try {
+private fun <T> parseList(json: String?, item: (JSONObject) -> T): List<T> = if (json == null) emptyList() else try {
     val a = JSONArray(json)
     (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let(item) }
 } catch (e: JSONException) {
@@ -104,8 +104,20 @@ fun Context.displayName(uri: Uri): String {
 fun safeName(name: String?): String? =
     name?.trim()?.takeIf { it.isNotEmpty() && it != "." && it != ".." && '/' !in it && '\u0000' !in it }
 
-/** Blocking: copy a content (or file) URI to [dest]. */
-fun Context.copyIn(uri: Uri, dest: File) {
+/** Blocking: copy a content (or file) URI to [dest]; more than [maxBytes] is an IOException. */
+fun Context.copyIn(uri: Uri, dest: File, maxBytes: Long = Long.MAX_VALUE) {
     val input = contentResolver.openInputStream(uri) ?: throw java.io.IOException("cannot open $uri")
-    input.use { i -> dest.outputStream().use { i.copyTo(it) } }
+    input.use { i ->
+        dest.outputStream().use { o ->
+            val buf = ByteArray(64 * 1024)
+            var total = 0L
+            while (true) {
+                val n = i.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) throw java.io.IOException("larger than ${maxBytes / (1024 * 1024)} MiB")
+                o.write(buf, 0, n)
+            }
+        }
+    }
 }

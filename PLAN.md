@@ -162,6 +162,11 @@ the checks → fixes or returns findings → head integrates.
    game's state, and a sideloaded `.wasm` shows its permission prompt and runs.
 3. **Reach and polish:** armeabi-v7a via Pulley, start-up time, APK size
    (keep one universal APK as the download), external-display auto desktop mode.
+   Deferred from the phase-1 reviews:
+   - AltGr on non-US hardware keyboards should send its character as Text, not
+     ESC plus the US key.
+   - Shell events sent while DisplayActivity is stopped are lost.
+   - After a fresh-process restore, DisplayActivity should go home if there are no windows.
 4. **Web version for iPhone and every device:** the same userland `.wasm` apps
    and ABI on a browser host (Web Workers per process, SharedArrayBuffer for
    blocking calls, the display server compiled to wasm drawing to a canvas),

@@ -66,13 +66,15 @@ shows `gui` and `tui` apps; `tui` apps open in a terminal window.
 Grant rules (enforced in wlx-core, tested by R1):
 
 1. A process sees only its `fs` paths as WASI preopens (plus "/" read-only if
-   `system`). `/`, `/bin`, `/etc` can never be granted `rw`; such grants are
+   `system`). `/`, `/bin`, `/etc`, `/usr` can never be granted `rw`; such grants are
    downgraded to `ro`. No `..`, symlink or absolute path may escape a preopen.
 2. A child gets its own manifest's grants intersected with its parent's:
    never more than the parent. Processes started by the Android UI use their
-   manifest as is.
+   manifest as is. So `sh` holds `gfx` (it never draws) only so that GUI apps
+   started from a terminal can open windows.
 3. A module with no manifest (sideloaded, user chose not to grant anything)
-   runs with `fs = [{path="/home/user", mode="rw"}]`, everything else false.
+   runs with `fs = [{path="/home/user", mode="rw"}]` and `gfx = true` (it can
+   only draw in its own window), `proc` and `system` false.
 4. There is no network in v1 (WASI p1 has no sockets).
 
 Sideloaded packages are single `.wasm` files. An optional custom section

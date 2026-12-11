@@ -58,23 +58,28 @@ private sealed interface Sideload {
 }
 
 /** `{"error": "..."}` → the message, else null. Non-JSON counts as an error too. */
-private fun errorOf(json: String): String? = try {
+private fun errorOf(json: String?): String? = if (json == null) "internal error in the core" else try {
     JSONObject(json).let { if (it.has("error")) it.optString("error") else null }
 } catch (e: JSONException) {
     "unexpected answer from the core: $json"
 }
 
+/** The core reads a package whole into memory: refuse anything this large. */
+private const val MAX_PACKAGE_BYTES = 128L * 1024 * 1024
+
 /** Blocking: copy the package into the cache and ask the core what it is. */
 private suspend fun inspect(context: Context, uri: Uri, file: File): Sideload {
     WlinuxService.state.first { it != WlinuxService.State.Starting }
     try {
-        context.copyIn(uri, file)
+        context.copyIn(uri, file, MAX_PACKAGE_BYTES)
     } catch (e: IOException) {
+        file.delete()
         return Sideload.Done(false, "Could not read the file: ${e.message}")
     } catch (e: SecurityException) {
         return Sideload.Done(false, "Could not read the file: ${e.message}")
     }
     val answer = Native.inspectPackage(file.path)
+        ?: return Sideload.Done(false, "The core could not read the package.")
     errorOf(answer)?.let { return Sideload.Done(false, it) }
     val manifest = JSONObject(answer).optJSONObject("manifest")
         ?: return Sideload.Done(false, "The package has no manifest the core could read.")

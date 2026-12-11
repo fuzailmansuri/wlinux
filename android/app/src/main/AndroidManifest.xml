@@ -7,6 +7,7 @@
 
     <application
         android:name=".runtime.WlinuxApp"
+        android:allowBackup="false"
         android:icon="@drawable/ic_launcher"
         android:label="wlinux"
         android:theme="@style/Theme.Wlinux">
@@ -19,13 +20,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Sideloading: open a .wasm file from a file manager or browser. -->
+            <!-- Sideloading: open a .wasm file from a file manager or browser's downloads.
+                 content: only (file: could name this app's private files; HomeActivity checks too). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="application/wasm" />
             </intent-filter>
             <!-- Most providers send .wasm as application/octet-stream: match the name.
@@ -33,9 +33,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
                 <data android:pathPattern=".*\\.wasm" />
@@ -50,7 +48,7 @@
             android:name=".ui.DisplayActivity"
             android:exported="false"
             android:launchMode="singleTask"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|density|keyboard|keyboardHidden|navigation|uiMode"
             android:windowSoftInputMode="adjustResize" />
 
         <service

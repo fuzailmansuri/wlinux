@@ -80,6 +80,15 @@ private fun isLink(f: File): Boolean = try {
     true
 }
 
+/** Whether [f] still lies inside [home]: a folder entered earlier, or a listed file,
+ *  may since have been swapped for a link (to /bin, or out of the rootfs) by a guest app. */
+private fun inHome(f: File, home: File): Boolean = try {
+    val h = home.canonicalPath
+    f.canonicalPath.let { it == h || it.startsWith("$h/") }
+} catch (e: IOException) {
+    false
+}
+
 private fun listDir(dir: File): List<Entry> = dir.listFiles().orEmpty()
     .map { f ->
         val link = isLink(f)
@@ -129,13 +138,17 @@ fun FilesScreen(onBack: () -> Unit) {
     var reloads by remember { mutableIntStateOf(0) }
     var dialog by remember { mutableStateOf<FileDialog?>(null) }
     var exporting by remember { mutableStateOf<File?>(null) }
-    LaunchedEffect(dirPath, reloads) { entries = withContext(Dispatchers.IO) { listDir(dir) } }
+    LaunchedEffect(dirPath, reloads) {
+        val listed = withContext(Dispatchers.IO) { if (inHome(dir, home)) listDir(dir) else null }
+        if (listed == null) dirPath = home.path else entries = listed
+    }
 
-    /** Run a blocking file operation, report failures, then refresh the list. */
+    /** Run a blocking file operation in [dir], report failures, then refresh the list. */
     fun io(failure: String, op: () -> Unit) {
         scope.launch {
             val ok = withContext(Dispatchers.IO) {
                 try {
+                    if (!inHome(dir, home)) throw IOException("$dir left home")
                     op(); true
                 } catch (e: Exception) {
                     false
@@ -155,6 +168,7 @@ fun FilesScreen(onBack: () -> Unit) {
         val f = exporting
         exporting = null
         if (uri != null && f != null) io("Could not export ${f.name}") {
+            if (!inHome(f, home)) throw IOException("$f left home")
             val out = context.contentResolver.openOutputStream(uri) ?: throw IOException("cannot open $uri")
             out.use { o -> f.inputStream().use { it.copyTo(o) } }
         }
@@ -162,7 +176,7 @@ fun FilesScreen(onBack: () -> Unit) {
 
     val v = viewing
     if (v != null) {
-        FileViewer(v, onBack = { viewing = null })
+        FileViewer(v, home, onBack = { viewing = null })
         return
     }
     BackHandler { if (dir == home) onBack() else dirPath = dir.parent ?: home.path }
@@ -310,12 +324,12 @@ private fun java.io.InputStream.readNBytesCompat(max: Int): ByteArray {
 }
 
 @Composable
-private fun FileViewer(file: File, onBack: () -> Unit) {
+private fun FileViewer(file: File, home: File, onBack: () -> Unit) {
     BackHandler(onBack = onBack)
     val preview by produceState<Preview>(Preview.Loading, file) {
         value = withContext(Dispatchers.IO) {
             try {
-                loadPreview(file)
+                if (inHome(file, home)) loadPreview(file) else Preview.Unsupported
             } catch (e: IOException) {
                 Preview.Unsupported
             }

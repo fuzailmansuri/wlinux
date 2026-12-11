@@ -1,9 +1,15 @@
 package org.wlinux.app.ui
 
+import android.Manifest
+import android.content.ContentResolver
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -36,15 +42,30 @@ class HomeActivity : ComponentActivity() {
 
     private val prefs by lazy { getSharedPreferences("home", MODE_PRIVATE) }
 
+    /** Once granted, start the service again so it posts its notification. */
+    private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) WlinuxService.start(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, FILES, SETTINGS)
         if (savedInstanceState == null) {
             sideload = viewedPackage(intent)
             openedToSideload = sideload != null
+            // Android 13+: without it the "wlinux is running" notification is hidden.
+            if (Build.VERSION.SDK_INT >= 33 && !openedToSideload &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) askNotifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         setContent { WlinuxTheme { Root() } }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        // Safety net: Android 12+ may refuse the start from WlinuxApp.onCreate (background).
+        WlinuxService.start(this)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -57,7 +78,9 @@ class HomeActivity : ComponentActivity() {
         resumes++
     }
 
-    private fun viewedPackage(intent: Intent): Uri? = intent.data?.takeIf { intent.action == Intent.ACTION_VIEW }
+    /** Only content URIs: a file:// URI could name this app's own private files. */
+    private fun viewedPackage(intent: Intent): Uri? =
+        intent.data?.takeIf { intent.action == Intent.ACTION_VIEW && it.scheme == ContentResolver.SCHEME_CONTENT }
 
     private fun togglePin(tile: Tile) {
         val now = if (tile.id in pinned) pinned - tile.id else pinned + tile.id

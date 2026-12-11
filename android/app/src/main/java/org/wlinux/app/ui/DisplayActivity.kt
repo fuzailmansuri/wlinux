@@ -1,12 +1,15 @@
 package org.wlinux.app.ui
 
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -81,7 +84,7 @@ class DisplayActivity : ComponentActivity() {
     @Volatile private var sawWindows = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         surface = DisplaySurface(this, keys)
         setContent { WlinuxTheme { Screen() } }
@@ -95,6 +98,8 @@ class DisplayActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // Android may restore this activity in a fresh process whose WlinuxApp could not start it.
+        WlinuxService.start(this)
         val generation = listenerGeneration.incrementAndGet()
         thread(name = "wlinux-shell-events") {
             while (listenerGeneration.get() == generation) {
@@ -156,6 +161,8 @@ class DisplayActivity : ComponentActivity() {
         }
     }
 
+    // Public Activity API; lint trips over androidx.core's @RestrictTo override of it.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         // The overlay's search field types normally; Back and volume stay with Android.
         if (launcherShown || event.keyCode in systemKeys) return super.dispatchKeyEvent(event)
