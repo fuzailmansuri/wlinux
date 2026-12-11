@@ -24,6 +24,9 @@ android {
         targetSdk = 35
         versionCode = 1
         versionName = "0.1.0"
+        // Only the ABIs libwlinux is built for: a library's x86 .so must not let
+        // 32-bit x86 devices install an APK that cannot start.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     signingConfigs {
