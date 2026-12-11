@@ -9,3 +9,9 @@ android/app/src/main/assets/rootfs/
 *.apk
 android/app/src/main/assets/hello.wasm
 android/keystore.properties
+
+# web build outputs
+web/rootfs/
+web/display/display.wasm
+web/tests/node_modules/
+web/tests/test-results/

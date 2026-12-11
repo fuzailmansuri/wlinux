@@ -177,7 +177,11 @@ the checks → fixes or returns findings → head integrates.
 4. **Web version for iPhone and every device:** the same userland `.wasm` apps
    and ABI on a browser host (Web Workers per process, SharedArrayBuffer for
    blocking calls, the display server compiled to wasm drawing to a canvas),
-   installable from Safari via Add to Home Screen. Planned in detail after phase 2.
+   installable from Safari via Add to Home Screen. Contracts, owners and
+   checks are in docs/WEB.md. Team: W1 web kernel (JS: VFS, processes, WASI +
+   lnx_* service, guest workers), W2 display server built for wasm + `display.js`,
+   W3 web shell UI, PWA, service worker, `scripts/web`, Playwright tests; then
+   R1/R2 review. Hosting the PWA is outward-facing, so the user chooses where.
 
 ## Risks
 

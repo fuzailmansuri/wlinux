@@ -1,0 +1,133 @@
+# wlinux on the web (phase 4): contracts
+
+Goal: the same userland `.wasm` apps, the same three ABIs (`abi/*.h`) and
+the same display server as the APK, running in a browser and installable
+on an iPhone from Safari (Add to Home Screen). It is a static site: no
+server code.
+
+Read first: PLAN.md, docs/ARCHITECTURE.md (manifests, grant rules, Look,
+JNI surface), `abi/*.h`, `crates/api/src/lib.rs`, docs/TEAM.md (team rules;
+they apply here too).
+
+## Targets
+
+- iOS Safari 16.4+ (the user's iPhone), current Chrome, Firefox.
+- Requires `crossOriginIsolated` (SharedArrayBuffer). `web/sw.js` adds
+  `Cross-Origin-Opener-Policy: same-origin` and
+  `Cross-Origin-Embedder-Policy: require-corp` to every response it serves,
+  so any static host works (first visit reloads once when the worker takes control).
+- Plain ES modules and module workers: **no bundler, no npm runtime
+  dependencies, no TypeScript build**. JSDoc types are welcome. Node and
+  Playwright are for tests only (`web/tests/node_modules`, gitignored).
+
+## Threads
+
+```
+main thread (W3)          kernel worker (W1)                    guest workers (W1)
+ DOM shell UI     <--->    kernel.js: VFS, processes, pipes,  <--->  guest.js: one per process,
+ <canvas> + input  msgs    ttys, WASI p1 + lnx_* service,      SAB    runs the app's .wasm with
+                           display.js + display.wasm (W2)     +Atomics  WASI p1 + lnx_* imports
+```
+
+- Guest workers block in `Atomics.wait` on a per-process SharedArrayBuffer
+  channel; the kernel worker never blocks (it answers when it can: a read on
+  an empty pipe is answered when data arrives). Channel layout and syscall
+  marshalling are W1-internal.
+- Kill: flag in the channel, checked at every syscall; a guest that makes no
+  syscalls for 1 s after a kill is ended with `worker.terminate()`.
+- Guest semantics are those of wlx-core (docs/ARCHITECTURE.md "Runtime"):
+  same grant rules 1–4, preopens, PWD, cooked/raw tty, ^C to the foreground
+  tree, exit status 128+sig, the same limits where practical.
+
+## Files and owners
+
+| Path | Owner |
+| --- | --- |
+| `docs/WEB.md`, PLAN.md | Head |
+| `web/kernel/` (kernel worker, guest worker, VFS, persistence) | W1 |
+| `web/display/` (Rust cdylib crate in its own cargo workspace, `display.js`), `third_party/` | W2 |
+| `crates/display/` changes needed for wasm (cfg only, with tests) | W2 |
+| `web/index.html`, `web/app.css`, `web/ui/`, `web/sw.js`, `web/manifest.webmanifest`, `web/icons/`, `web/tests/`, `scripts/web` | W3 |
+
+`web/rootfs/` and `web/display/display.wasm` are build outputs of
+`scripts/web build` (gitignored).
+
+## Main thread <-> kernel worker (W3 calls, W1 implements)
+
+`new Worker("kernel/kernel.js", {type: "module"})`. Requests are
+`{id, op, args}`, answered by `{id, result}` or `{id, error}`. The ops are
+the JNI surface of docs/ARCHITECTURE.md, same names and same JSON results:
+
+- `init {width, height, dpi}`: loads the rootfs (see below), restores
+  /home/user and sideloaded apps from IndexedDB, then answers.
+- `resize {width, height, dpi}`.
+- `setDesktopMode {desktop}`, `isDesktopMode`.
+- `touch {action, pointer, x, y}`, `mouse {action, button, x, y}`, `scroll {dx, dy, x, y}`.
+- `key {code, down, mods}`: `code` is `KeyboardEvent.code`; mods use the
+  LNX_MOD_* bits. `text {text}`: committed text (soft keyboard, IME, paste).
+  The key/text rule is the InputEvent rule in crates/api.
+- `listWindows`, `focusWindow {id}`, `closeWindow {id}`.
+- `listApps`, `launch {app}`, `openTerminal`, `listProcesses`, `kill {pid}`.
+- `inspectPackage {bytes}`, `installPackage {bytes, manifestJson}`, `uninstall {app}`.
+- Files page: `fsList {path}`, `fsRead {path}` (bytes), `fsWrite {path, bytes}`,
+  `fsMkdir {path}`, `fsRename {from, to}`, `fsDelete {path}`. Paths must be inside /home/user.
+
+Pushed by the kernel worker without a request:
+- `{event: "frame", width, height, pixels}`: RGBA, `pixels` an ArrayBuffer
+  (transferred). At most one frame in flight: the kernel sends the next only
+  after the main thread posts `{op: "frameDone"}`. The kernel only sends when
+  something changed.
+- `{event: "shell", name}`: `open_launcher`, `windows_changed`, `show_keyboard`.
+
+The main thread chooses the surface: canvas CSS size × `min(devicePixelRatio, 2)`,
+`dpi = 160 × that scale`.
+
+## Kernel worker <-> display (W1 calls, W2 implements)
+
+`web/display/display.js` exports `async function loadDisplay(url)` returning a
+`Display` whose methods never block:
+
+- `setSurface(width, height, dpi)`, `setMode("phone"|"desktop")`, `mode()`.
+- `input(ev)`: `ev` is one of `{type:"key", code (KeyboardEvent.code), down, mods}`,
+  `{type:"text", text}`, `{type:"touch", action, pointer, x, y}`,
+  `{type:"mouse", action, button, x, y}`, `{type:"scroll", dx, dy, x, y}`.
+  The KeyboardEvent.code → evdev mapping lives here.
+- `render(force)` → `{width, height, pixels: Uint8Array}` (a copy) or `null` if nothing changed.
+- Guest windows (the lnx_gfx host side; same rules as `WindowHost`):
+  `createWindow(owner, title, w, h, flags)` → id or -errno, `destroyWindow(owner, id)`,
+  `setTitle(owner, id, title)`, `windowSize(owner, id)` → `[w, h]` or -errno,
+  `present(owner, id, bytes, w, h, stride)` → 0 or -errno,
+  `pollEvent(owner)` → `Uint8Array(32)` (lnx_event_t) or `null`,
+  `processExited(owner)`, `displayInfo()` → `{width, height, dpi, mode}`.
+- Terminals: `createTerminal(title)` → window id; `terminalSize(id)` → `[cols, rows]`;
+  `termOutput(id, bytes)`, `termHangup(id)`.
+- Queues the kernel drains after every `input`/`render` call:
+  `takeTtyInput()` → `[{id, bytes}]` (typed into terminal `id`, already encoded),
+  `takeTtyResize()` → `[{id, cols, rows}]`, `takeTtyClose()` → `[id]`,
+  `takeKills()` → `[{pid, sig}]` (from closing an app window twice),
+  `takeShellEvents()` → `["open_launcher" | "windows_changed" | "show_keyboard"]`,
+  `takeWakes()` → `[owner]` (a guest blocked in `poll_event` should re-poll).
+- `windows()` → `[{id, owner, title, focused}]`, `focus(id)`, `close(id)`.
+
+The wasm is built from `crates/display` (one display server for both
+platforms) for `wasm32-wasip1` as a reactor; `display.js` supplies the few WASI
+imports it needs (clock, random, stderr to `console`).
+
+## Root filesystem on the web
+
+`scripts/web build` lays out `web/rootfs/` like the APK's assets
+(`bin/<app>.wasm`, `etc/apps/<app>.toml`, `etc/profile`, `etc/motd`,
+`usr/share/icons/<app>.png`) plus `web/rootfs/index.json` listing every file
+with its size and sha256. The kernel fetches them at `init` (the service
+worker caches them for offline use). /home/user and sideloaded apps persist
+in IndexedDB; /tmp is in memory only.
+
+## Checks (phase 4 is done when)
+
+Headless Chromium (Playwright) against `scripts/web serve`:
+the page is crossOriginIsolated, the launcher shows the six apps, a terminal
+runs `ls /bin | wc -l` (100) and `echo hi > f; cat f`, a file written in
+/home/user survives a reload, Brookbend opens and a tap changes its move
+count, desktop mode keeps the game's state, and a sideloaded `.wasm` shows its
+permission prompt and installs. Then the head checks the PWA on the user's
+iPhone once the user has chosen where to host it.
