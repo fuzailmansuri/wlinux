@@ -9,6 +9,16 @@ use wasmtime_wasi::{I32Exit, WasiCtxBuilder};
 
 #[test]
 fn hello_runs_under_wasi_p1() -> anyhow::Result<()> {
+    run(None)
+}
+
+/// armeabi-v7a phones interpret Pulley bytecode; pulley64 is its 64-bit twin.
+#[test]
+fn hello_runs_on_pulley() -> anyhow::Result<()> {
+    run(Some("pulley64"))
+}
+
+fn run(isa: Option<&str>) -> anyhow::Result<()> {
     let target = std::env::var("CARGO_TARGET_DIR")
         .unwrap_or_else(|_| concat!(env!("CARGO_MANIFEST_DIR"), "/../../target").into());
     let wasm = std::path::Path::new(&target).join("wasm32-wasip1/release/hello.wasm");
@@ -20,6 +30,9 @@ fn hello_runs_under_wasi_p1() -> anyhow::Result<()> {
         .memory_reservation(64 << 20)
         .memory_guard_size(0)
         .epoch_interruption(true);
+    if let Some(t) = isa {
+        cfg.target(t)?;
+    }
     let engine = Engine::new(&cfg)?;
 
     // Android rule: load compiled code from bytes (anonymous memory), never from a file mapping.

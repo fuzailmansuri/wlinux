@@ -18,3 +18,8 @@ wasmparser = { version = "0.263", default-features = false, features = ["std"] }
 rustix = { version = "1", features = ["fs"] }
 tokio = { version = "1", default-features = false, features = ["io-util"] }
 bytes = "1"
+
+[dev-dependencies]
+# The Pulley interpreter on the host, to test what armeabi-v7a phones run
+# (wasmtime enables it by itself there: Cranelift has no 32-bit ARM backend).
+wasmtime = { workspace = true, features = ["pulley"] }
