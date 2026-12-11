@@ -43,8 +43,17 @@ android {
     buildTypes {
         release {
             signingConfig = signingConfigs.findByName("release")
+            // A download-and-install APK: shrink the Compose code (the default
+            // rules keep `native` methods, the only names Rust binds to).
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
     }
+
+    // Compress libwlinux in the APK (one copy per ABI is 7–16 MB); Android
+    // extracts only the device's ABI at install.
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
