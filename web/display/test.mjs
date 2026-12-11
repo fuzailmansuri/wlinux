@@ -1,16 +1,31 @@
 // Loads display.wasm through display.js and drives it like the kernel worker.
 //   (cd web/display && ../../scripts/build cargo build --release --target wasm32-wasip1)
-//   cp target/wasm32-wasip1/release/wlx_display_web.wasm web/display/display.wasm
 //   scripts/build node web/display/test.mjs
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { loadDisplay } from "./display.js";
 
 // Node's fetch has no file: URLs.
 globalThis.fetch = async (url) => new Response(await readFile(fileURLToPath(url)));
 
-const d = await loadDisplay(new URL("./display.wasm", import.meta.url));
+// display.js keeps its instance private: catch the memory, to check growth.
+let memory;
+const instantiate = WebAssembly.instantiate;
+WebAssembly.instantiate = async (...args) => {
+  const r = await instantiate(...args);
+  memory = r.instance.exports.memory;
+  return r;
+};
+
+// The cargo output (scripts/build puts it in the repository's target/) if
+// there is one, so a stale copy cannot pass; else the copy scripts/web makes.
+const target = process.env.CARGO_TARGET_DIR ?? fileURLToPath(new URL("../../target", import.meta.url));
+const built = pathToFileURL(`${target}/wasm32-wasip1/release/wlx_display_web.wasm`);
+const wasm = existsSync(built) ? built : new URL("./display.wasm", import.meta.url);
+console.log(`testing ${fileURLToPath(wasm)}`);
+const d = await loadDisplay(wasm);
 
 const enc = (s) => new TextEncoder().encode(s);
 const dec = (b) => new TextDecoder().decode(b);
@@ -51,6 +66,15 @@ assert.deepEqual(pixel(empty, 400, 300), [0x15, 0x17, 0x1c, 0xff], "background c
 assert.equal(d.render(false), null, "nothing changed");
 empty.pixels.fill(0);
 assert.deepEqual(pixel(d.render(true), 400, 300), [0x15, 0x17, 0x1c, 0xff], "render returns a copy");
+drain();
+
+// A guest's title is cut before it is copied in (wasm memory never shrinks).
+const before = memory.buffer.byteLength;
+const titled = d.createWindow(9, "t".repeat(16 << 20), 10, 10, 0);
+assert.equal(d.setTitle(9, titled, "u".repeat(16 << 20)), 0);
+assert.equal(d.windows().find((w) => w.id === titled).title, "u".repeat(256));
+assert.ok(memory.buffer.byteLength - before < 1 << 20, "huge titles do not grow display.wasm");
+d.processExited(9);
 drain();
 
 // ---- a terminal: output shows, typing and replies come out as tty input
@@ -189,6 +213,17 @@ drain();
 d.termHangup(t2);
 assert.deepEqual(d.windows(), []);
 assert.deepEqual(drain().close, [], "a hangup is not a close");
+
+// ---- all guests' frames share display.wasm's memory: a total budget
+const huge = new Uint8Array(4096 * 4096 * 4);
+const owners = [101, 102, 103, 104, 105];
+const ids = owners.map((o) => d.createWindow(o, "big", 4096, 4096, 2));
+assert.deepEqual(owners.map((o, i) => d.present(o, ids[i], huge, 4096, 4096, 16384)), [0, 0, 0, 0, EINVAL],
+  "at most four of the largest frames in all");
+d.processExited(101);
+assert.equal(d.present(105, ids[4], huge, 4096, 4096, 16384), 0, "room again once a guest exits");
+for (const o of owners) d.processExited(o);
+drain();
 
 // ---- a phone-sized surface: time a full redraw of a busy terminal
 d.setSurface(1170, 2532, 480);

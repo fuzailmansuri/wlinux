@@ -10,6 +10,11 @@ const EINVAL = 28;
 const MAX_FRAME = 4096;
 /** Terminal output is passed in pieces of this size (the VT parser streams). */
 const CHUNK = 65536;
+/**
+ * Guest titles are cut to this many UTF-16 units before they are copied in:
+ * the display keeps 256 characters, and wasm memory never shrinks.
+ */
+const MAX_TITLE = 1024;
 
 /**
  * Load display.wasm and start the display server.
@@ -104,7 +109,7 @@ class Display {
 
   /** @returns {number} window id, or -errno */
   createWindow(owner, title, width, height, flags) {
-    return this.#withBytes(this.#enc.encode(title), (p, n) =>
+    return this.#withBytes(this.#enc.encode(title.slice(0, MAX_TITLE)), (p, n) =>
       this.#ex.wlx_create_window(owner, p, n, width, height, flags));
   }
 
@@ -115,7 +120,8 @@ class Display {
 
   /** @returns {number} 0 or -errno */
   setTitle(owner, id, title) {
-    return this.#withBytes(this.#enc.encode(title), (p, n) => this.#ex.wlx_set_title(owner, id, p, n));
+    return this.#withBytes(this.#enc.encode(title.slice(0, MAX_TITLE)), (p, n) =>
+      this.#ex.wlx_set_title(owner, id, p, n));
   }
 
   /** @returns {[number, number] | number} [width, height], or -errno */

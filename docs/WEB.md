@@ -78,6 +78,8 @@ Pushed by the kernel worker without a request:
   after the main thread posts `{op: "frameDone"}`. The kernel only sends when
   something changed.
 - `{event: "shell", name}`: `open_launcher`, `windows_changed`, `show_keyboard`.
+- `{event: "fatal", message}`: the display trapped (see below). The kernel
+  stops; the UI covers the screen with the message and a Reload button.
 
 The main thread chooses the surface: canvas CSS size × `min(devicePixelRatio, 2)`,
 `dpi = 160 × that scale`.
@@ -99,8 +101,10 @@ The main thread chooses the surface: canvas CSS size × `min(devicePixelRatio, 2
   timer (the clock, new terminal output); it is cheap when nothing changed.
 - Guest windows (the lnx_gfx host side; same rules as `WindowHost`):
   `createWindow(owner, title, w, h, flags)` → id or -errno, `destroyWindow(owner, id)`,
-  `setTitle(owner, id, title)`, `windowSize(owner, id)` → `[w, h]` or -errno,
-  `present(owner, id, bytes, w, h, stride)` → 0 or -errno,
+  `setTitle(owner, id, title)` (titles cut to 1024 UTF-16 units), `windowSize(owner, id)` → `[w, h]` or -errno,
+  `present(owner, id, bytes, w, h, stride)` → 0 or -errno (`-EINVAL` past the
+  per-owner budget of 4096² pixels, or once all guests' frames together pass
+  4 × 4096²: they share display.wasm's memory, which never shrinks),
   `pollEvent(owner)` → `Uint8Array(32)` (lnx_event_t) or `null`,
   `processExited(owner)`, `displayInfo()` → `{width, height, dpi, mode}` where
   `mode` is the LNX_MODE_* number (0 phone, 1 desktop), ready for `lnx_display_info`.
@@ -121,6 +125,11 @@ The main thread chooses the surface: canvas CSS size × `min(devicePixelRatio, 2
 The wasm is built from `crates/display` (one display server for both
 platforms) for `wasm32-wasip1` as a reactor; `display.js` supplies the few WASI
 imports it needs (clock, random, stderr to `console`).
+
+A trap in display.wasm (a `WebAssembly.RuntimeError` from any `Display`
+method) is fatal: on one thread a lock held at the trap stays held, so every
+later call would trap too. The kernel does not retry or reload it; it posts
+`{event: "fatal", message}` and stops answering ops.
 
 ## Root filesystem on the web
 

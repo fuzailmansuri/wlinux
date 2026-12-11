@@ -67,6 +67,11 @@ const MAX_FRAME: u32 = 4096;
 /// Frame pixels one owner may keep across all its windows (64 MiB), so a
 /// guest cannot multiply host memory by presenting to many windows.
 const MAX_OWNER_PIXELS: usize = (MAX_FRAME * MAX_FRAME) as usize;
+/// On the web all guests' frames share display.wasm's one memory (at most
+/// 4 GiB, often far less in a phone's browser, and it never shrinks); running
+/// out aborts the display. So frames of all owners together are capped too.
+#[cfg(target_family = "wasm")]
+const MAX_TOTAL_PIXELS: usize = 4 * MAX_OWNER_PIXELS;
 const SIGKILL: u32 = 9;
 
 /// Lock, ignoring poisoning: a panic elsewhere must not take the display down.
@@ -290,6 +295,21 @@ impl WindowHost for Display {
                 .sum();
             if others + frame.px.len() > MAX_OWNER_PIXELS {
                 return Err(Errno::Inval);
+            }
+            #[cfg(target_family = "wasm")]
+            {
+                let all: usize = st
+                    .wins
+                    .iter()
+                    .filter(|w| w.id != id)
+                    .map(|w| match &w.kind {
+                        Kind::App { frame: Some(f) } => f.px.len(),
+                        _ => 0,
+                    })
+                    .sum();
+                if all + frame.px.len() > MAX_TOTAL_PIXELS {
+                    return Err(Errno::Inval);
+                }
             }
             let win = st.app_mut(owner, id)?;
             win.kind = Kind::App { frame: Some(frame) };
