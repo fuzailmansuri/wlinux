@@ -155,9 +155,28 @@ struct App {
     moved: f32,
     last_tap: Option<Instant>,
     mouse: (f32, f32),
+    mouse_down: bool,
 }
 
 impl App {
+    fn new(ui: i32) -> App {
+        App {
+            frame: Canvas::new(1, 1),
+            ui,
+            files: Vec::new(),
+            list_scroll: 0,
+            open: None,
+            zoom: 1.0,
+            ox: 0.0,
+            oy: 0.0,
+            pointers: Vec::new(),
+            moved: 0.0,
+            last_tap: None,
+            mouse: (0.0, 0.0),
+            mouse_down: false,
+        }
+    }
+
     fn bar_h(&self) -> i32 {
         22 * self.ui
     }
@@ -278,32 +297,35 @@ impl App {
         self.frame.text(tx, (bar - 8 * u) / 2, &title, MUTED, u);
     }
 
-    fn pointer_down(&mut self, id: u32, x: f32, y: f32) {
+    /// The `pointer_*` methods return whether the view changed.
+    fn pointer_down(&mut self, id: u32, x: f32, y: f32) -> bool {
         if y < self.bar_h() as f32 {
             if self.open.is_some() {
                 let hit = self.buttons().into_iter().find(|b| x >= b.2 as f32 && x < (b.2 + b.3) as f32);
                 if let Some((b, ..)) = hit {
                     self.press(b);
+                    return true;
                 }
             }
-            return;
+            return false;
         }
         self.pointers.retain(|p| p.0 != id);
         self.pointers.push((id, x, y));
         if self.pointers.len() == 1 {
             self.moved = 0.0;
         }
+        false
     }
 
-    fn pointer_move(&mut self, id: u32, x: f32, y: f32) {
-        let Some(i) = self.pointers.iter().position(|p| p.0 == id) else { return };
+    fn pointer_move(&mut self, id: u32, x: f32, y: f32) -> bool {
+        let Some(i) = self.pointers.iter().position(|p| p.0 == id) else { return false };
         let before = self.pointers.clone();
         self.pointers[i] = (id, x, y);
         let (_, px, py) = before[i];
         self.moved += (x - px).abs() + (y - py).abs();
         if self.open.is_none() {
             self.scroll_list((py - y) as i32);
-            return;
+            return true;
         }
         if self.pointers.len() >= 2 {
             // Pinch: zoom by the change in finger distance around their midpoint.
@@ -322,30 +344,88 @@ impl App {
             self.ox += x - px;
             self.oy += y - py;
         }
+        true
     }
 
-    fn pointer_up(&mut self, id: u32, x: f32, y: f32) {
+    fn pointer_up(&mut self, id: u32, x: f32, y: f32) -> bool {
         let was_single = self.pointers.len() == 1;
         let tracked = self.pointers.iter().any(|p| p.0 == id);
         self.pointers.retain(|p| p.0 != id);
         if !tracked || !was_single || self.moved > 10.0 * self.ui as f32 {
-            return;
+            return false;
         }
         // A tap.
         if self.open.is_none() {
             let k = (y as i32 - self.bar_h() + self.list_scroll) / self.row_h();
             if k >= 0 && (k as usize) < self.files.len() {
                 self.open(k as usize);
+                return true;
             }
-            return;
+            return false;
         }
         let now = Instant::now();
         if self.last_tap.is_some_and(|t| now - t < Duration::from_millis(350)) {
             if (self.zoom - 1.0).abs() < 0.01 { self.fit() } else { self.zoom_at(1.0 / self.zoom, x, y) }
             self.last_tap = None;
+            true
         } else {
             self.last_tap = Some(now);
+            false
         }
+    }
+
+    /// Handle one event (not Close). Returns whether the view changed, so
+    /// the caller redraws and presents (a full-screen copy) only when needed.
+    fn on_event(&mut self, ev: Event) -> bool {
+        match ev {
+            Event::Resize { width, height } => {
+                self.frame = Canvas::new(width.max(1), height.max(1));
+                self.fit();
+                self.scroll_list(0);
+            }
+            Event::PointerDown { x, y, pointer, .. } => {
+                self.mouse_down |= pointer == 0;
+                self.mouse = (x as f32, y as f32);
+                return self.pointer_down(pointer, x as f32, y as f32);
+            }
+            Event::PointerMove { x, y, pointer, .. } => {
+                if pointer == 0 {
+                    self.mouse = (x as f32, y as f32);
+                }
+                return (pointer != 0 || self.mouse_down) && self.pointer_move(pointer, x as f32, y as f32);
+            }
+            Event::PointerUp { x, y, pointer, .. } => {
+                if pointer == 0 {
+                    self.mouse_down = false;
+                }
+                return self.pointer_up(pointer, x as f32, y as f32);
+            }
+            Event::Scroll { dy, .. } => {
+                if self.open.is_some() {
+                    let (mx, my) = self.mouse;
+                    self.zoom_at(if dy > 0 { 1.0 / 1.15 } else { 1.15 }, mx, my);
+                } else {
+                    self.scroll_list(dy);
+                }
+            }
+            Event::KeyDown { key: k, .. } => {
+                let (cx, cy) = (self.frame.width() as f32 / 2.0, self.frame.height() as f32 / 2.0);
+                match k {
+                    key::EQUAL | key::KP_PLUS => self.zoom_at(1.25, cx, cy),
+                    key::MINUS | key::KP_MINUS => self.zoom_at(0.8, cx, cy),
+                    key::N0 => self.fit(),
+                    key::N1 => self.zoom_at(1.0 / self.zoom, cx, cy),
+                    key::RIGHT | key::PAGE_DOWN | key::SPACE => self.step(1),
+                    key::LEFT | key::PAGE_UP => self.step(-1),
+                    key::ESC | key::BACKSPACE => self.press(Btn::Back),
+                    key::DOWN if self.open.is_none() => self.scroll_list(self.row_h()),
+                    key::UP if self.open.is_none() => self.scroll_list(-self.row_h()),
+                    _ => return false,
+                }
+            }
+            _ => return false,
+        }
+        true
     }
 
     fn scroll_list(&mut self, dy: i32) {
@@ -364,20 +444,7 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let mut app = App {
-        frame: Canvas::new(1, 1),
-        ui: gfx::display_info().map_or(1, |d| d.scale()),
-        files: Vec::new(),
-        list_scroll: 0,
-        open: None,
-        zoom: 1.0,
-        ox: 0.0,
-        oy: 0.0,
-        pointers: Vec::new(),
-        moved: 0.0,
-        last_tap: None,
-        mouse: (0.0, 0.0),
-    };
+    let mut app = App::new(gfx::display_info().map_or(1, |d| d.scale()));
     match arg {
         Some(a) => {
             let pwd = std::env::var("PWD").unwrap_or_else(|_| ROOT.into());
@@ -386,65 +453,20 @@ fn main() {
         }
         None => scan(ROOT, 4, &mut app.files),
     }
-    let mut mouse_down = false;
     loop {
         let mut timeout = -1;
+        let mut dirty = false;
         while let Some((_, ev)) = gfx::poll(timeout) {
             timeout = 0;
-            match ev {
-                Event::Close => return,
-                Event::Resize { width, height } => {
-                    app.frame = Canvas::new(width.max(1), height.max(1));
-                    app.fit();
-                    app.scroll_list(0);
-                }
-                Event::PointerDown { x, y, pointer, .. } => {
-                    mouse_down |= pointer == 0;
-                    app.mouse = (x as f32, y as f32);
-                    app.pointer_down(pointer, x as f32, y as f32);
-                }
-                Event::PointerMove { x, y, pointer, .. } => {
-                    if pointer == 0 {
-                        app.mouse = (x as f32, y as f32);
-                    }
-                    if pointer != 0 || mouse_down {
-                        app.pointer_move(pointer, x as f32, y as f32);
-                    }
-                }
-                Event::PointerUp { x, y, pointer, .. } => {
-                    if pointer == 0 {
-                        mouse_down = false;
-                    }
-                    app.pointer_up(pointer, x as f32, y as f32);
-                }
-                Event::Scroll { dy, .. } => {
-                    if app.open.is_some() {
-                        let (mx, my) = app.mouse;
-                        app.zoom_at(if dy > 0 { 1.0 / 1.15 } else { 1.15 }, mx, my);
-                    } else {
-                        app.scroll_list(dy);
-                    }
-                }
-                Event::KeyDown { key: k, .. } => {
-                    let (cx, cy) = (app.frame.width() as f32 / 2.0, app.frame.height() as f32 / 2.0);
-                    match k {
-                        key::EQUAL | key::KP_PLUS => app.zoom_at(1.25, cx, cy),
-                        key::MINUS | key::KP_MINUS => app.zoom_at(0.8, cx, cy),
-                        key::N0 => app.fit(),
-                        key::N1 => app.zoom_at(1.0 / app.zoom, cx, cy),
-                        key::RIGHT | key::PAGE_DOWN | key::SPACE => app.step(1),
-                        key::LEFT | key::PAGE_UP => app.step(-1),
-                        key::ESC | key::BACKSPACE => app.press(Btn::Back),
-                        key::DOWN if app.open.is_none() => app.scroll_list(app.row_h()),
-                        key::UP if app.open.is_none() => app.scroll_list(-app.row_h()),
-                        _ => {}
-                    }
-                }
-                _ => {}
+            if ev == Event::Close {
+                return;
             }
+            dirty |= app.on_event(ev);
         }
-        app.draw();
-        let _ = win.present(&app.frame);
+        if dirty {
+            app.draw();
+            let _ = win.present(&app.frame);
+        }
     }
 }
 
@@ -470,5 +492,23 @@ mod tests {
         assert!(load_png(b"\x89PNG broken".to_vec()).is_err());
         assert!(load_jpeg(vec![0xFF, 0xD8, 0, 0]).is_err());
         assert!(check_size(10_000, 10_000).is_err());
+    }
+
+    #[test]
+    fn only_visible_changes_need_a_redraw() {
+        let mut app = App::new(1);
+        app.files = vec!["/nonexistent/a.png".into(), "/nonexistent/b.png".into()];
+        assert!(app.on_event(Event::Resize { width: 300, height: 200 }));
+        let hover = Event::PointerMove { x: 100, y: 100, button: 0, pointer: 0 };
+        assert!(!app.on_event(hover));
+        assert!(!app.on_event(Event::FocusOut));
+        assert!(!app.on_event(Event::KeyDown { key: key::A, mods: 0 }));
+        // Pressing does nothing visible yet; dragging scrolls, a tap opens.
+        let y = app.bar_h() + 5;
+        assert!(!app.on_event(Event::PointerDown { x: 20, y, button: 1, pointer: 1 }));
+        assert!(app.on_event(Event::PointerUp { x: 20, y, button: 1, pointer: 1 }));
+        assert!(app.open.is_some());
+        assert!(app.on_event(Event::KeyDown { key: key::ESC, mods: 0 }));
+        assert!(app.open.is_none());
     }
 }

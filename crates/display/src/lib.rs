@@ -63,6 +63,9 @@ use wm::{Kind, Polled, State, TtyCmd};
 
 /// Largest guest frame side accepted by `present`.
 const MAX_FRAME: u32 = 4096;
+/// Frame pixels one owner may keep across all its windows (64 MiB), so a
+/// guest cannot multiply host memory by presenting to many windows.
+const MAX_OWNER_PIXELS: usize = (MAX_FRAME * MAX_FRAME) as usize;
 const SIGKILL: u32 = 9;
 
 /// Lock, ignoring poisoning: a panic elsewhere must not take the display down.
@@ -248,6 +251,19 @@ impl WindowHost for Display {
         }
         let frame = Frame { w: width, h: height, px };
         self.update(|st| {
+            st.app_mut(owner, id)?;
+            let others: usize = st
+                .wins
+                .iter()
+                .filter(|w| w.owner == owner && w.id != id)
+                .map(|w| match &w.kind {
+                    Kind::App { frame: Some(f) } => f.px.len(),
+                    _ => 0,
+                })
+                .sum();
+            if others + frame.px.len() > MAX_OWNER_PIXELS {
+                return Err(Errno::Inval);
+            }
             let win = st.app_mut(owner, id)?;
             win.kind = Kind::App { frame: Some(frame) };
             st.fx.dirty = true;

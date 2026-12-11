@@ -278,6 +278,8 @@ impl Shell {
             }
         }
         let mut capture: Option<(Handle, Handle)> = None;
+        // Builtin output for pipes, written once every reader has started.
+        let mut pending: Vec<(u32, Vec<u8>)> = Vec::new();
         let mut pids: Vec<Pid> = Vec::new();
         let mut last_status = 0;
         let mut last_is_process = false;
@@ -290,7 +292,7 @@ impl Shell {
                 slots[1] = Slot::Pipe(pipes[i].1.raw());
             }
             last_is_process = false;
-            match self.run_command(cmd, slots, n == 1 && !background, &mut pipes, &mut capture) {
+            match self.run_command(cmd, slots, n == 1 && !background, &mut pending, &mut capture) {
                 Ok(Some(pid)) => {
                     pids.push(pid);
                     last_is_process = true;
@@ -300,7 +302,15 @@ impl Shell {
             }
         }
         // Children hold their own references; close ours so EOF can happen.
-        drop(pipes);
+        // Read ends go first: a builtin writing more than a pipe holds must
+        // get EPIPE, not block forever, when its reader is gone or never ran.
+        let mut writers: Vec<Handle> = pipes.into_iter().map(|(_, w)| w).collect();
+        for (h, data) in pending {
+            if let Some(w) = writers.iter_mut().find(|w| w.raw() == h) {
+                let _ = w.write_all(&data);
+            }
+        }
+        drop(writers);
         if let Some((mut r, w)) = capture.take() {
             drop(w);
             let mut buf = Vec::new();
@@ -356,7 +366,7 @@ impl Shell {
         cmd: &Command,
         mut slots: [Slot; 3],
         alone: bool,
-        pipes: &mut [(Handle, Handle)],
+        pending: &mut Vec<(u32, Vec<u8>)>,
         capture: &mut Option<(Handle, Handle)>,
     ) -> Result<Option<Pid>, i32> {
         let argv = expand::words(&cmd.words, self);
@@ -380,8 +390,8 @@ impl Shell {
         if BUILTINS.iter().any(|b| b.0 == argv[0]) {
             let (mut out, mut err) = (Vec::new(), Vec::new());
             self.status = self.builtin(&argv, &mut out, &mut err);
-            self.write_slot(&slots[1], &out, pipes);
-            self.write_slot(&slots[2], &err, pipes);
+            self.write_slot(&slots[1], &out, pending);
+            self.write_slot(&slots[2], &err, pending);
             return Ok(None);
         }
         let Some(path) = self.find_command(&argv[0]) else {
@@ -463,8 +473,9 @@ impl Shell {
         Ok(())
     }
 
-    /// Output of a builtin to one of its slots.
-    fn write_slot(&mut self, slot: &Slot, data: &[u8], pipes: &mut [(Handle, Handle)]) {
+    /// Output of a builtin to one of its slots. Pipe output is queued in
+    /// `pending`: writing it now could fill the pipe before its reader exists.
+    fn write_slot(&mut self, slot: &Slot, data: &[u8], pending: &mut Vec<(u32, Vec<u8>)>) {
         if data.is_empty() {
             return;
         }
@@ -475,10 +486,10 @@ impl Shell {
                 o.write_all(data).and_then(|()| o.flush())
             }
             Slot::Null => Ok(()),
-            Slot::Pipe(h) => match pipes.iter_mut().find(|p| p.1.raw() == *h) {
-                Some(p) => p.1.write_all(data),
-                None => Ok(()),
-            },
+            Slot::Pipe(h) => {
+                pending.push((*h, data.to_vec()));
+                Ok(())
+            }
             Slot::File(path, _) => std::fs::OpenOptions::new()
                 .create(true)
                 .append(true)

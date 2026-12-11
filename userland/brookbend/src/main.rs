@@ -172,6 +172,7 @@ fn main() {
     let mut game: Option<Game> = None;
     loop {
         let mut timeout = -1;
+        let mut dirty = false;
         while let Some((_, ev)) = gfx::poll(timeout) {
             timeout = 0;
             match ev {
@@ -183,15 +184,16 @@ fn main() {
                         let header = 16 * (h as i32 / 280).max(1);
                         game = Some(Game::new(1, w as i32, h as i32 - header));
                     }
+                    dirty = true;
                 }
                 _ => {
                     if let Some(g) = &mut game {
-                        handle(g, &canvas, ev);
+                        dirty |= handle(g, &canvas, ev);
                     }
                 }
             }
         }
-        if let Some(g) = &game {
+        if let (Some(g), true) = (&game, dirty) {
             draw(&mut canvas, g);
             let _ = win.present(&canvas);
         }
@@ -208,23 +210,25 @@ fn press(g: &mut Game, c: &Canvas, b: Btn) {
     }
 }
 
-fn handle(g: &mut Game, c: &Canvas, ev: Event) {
+/// Returns whether the game changed (and needs a redraw).
+fn handle(g: &mut Game, c: &Canvas, ev: Event) -> bool {
     let lay = layout(c, &g.level);
     let (w, h) = (g.level.w as i32, g.level.h as i32);
     match ev {
         Event::PointerDown { x, y, button, .. } => {
             if y < lay.header {
                 let hit = buttons(c, &lay).into_iter().find(|b| x >= b.2 && x < b.2 + b.3);
-                if let Some((b, ..)) = hit {
-                    press(g, c, b);
-                }
-                return;
+                let Some((b, ..)) = hit else { return false };
+                press(g, c, b);
+                return true;
             }
             let (tx, ty) = ((x - lay.gx).div_euclid(lay.tile), (y - lay.gy).div_euclid(lay.tile));
             if (0..w).contains(&tx) && (0..h).contains(&ty) && !g.level.solved() {
                 g.cursor = None;
                 g.level.rotate((ty * w + tx) as usize, button != 3);
+                return true;
             }
+            false
         }
         Event::KeyDown { key: k, .. } => {
             let cur = g.cursor.unwrap_or(0) as i32;
@@ -238,7 +242,7 @@ fn handle(g: &mut Game, c: &Canvas, ev: Event) {
             };
             if let Some((nx, ny)) = moved {
                 g.cursor = Some((ny.clamp(0, h - 1) * w + nx.clamp(0, w - 1)) as usize);
-                return;
+                return true;
             }
             match k {
                 key::SPACE | key::ENTER | key::BACKSPACE | key::Z if !g.level.solved() => {
@@ -247,10 +251,11 @@ fn handle(g: &mut Game, c: &Canvas, ev: Event) {
                 }
                 key::R => press(g, c, Btn::Reset),
                 key::N => press(g, c, Btn::Next),
-                _ => {}
+                _ => return false,
             }
+            true
         }
-        _ => {}
+        _ => false,
     }
 }
 
@@ -271,5 +276,20 @@ mod tests {
         let mut canvas = c.clone();
         draw(&mut canvas, &portrait);
         assert_ne!(canvas, c);
+    }
+
+    #[test]
+    fn only_changes_need_a_redraw() {
+        let c = Canvas::new(270, 585);
+        let mut g = Game::new(1, 270, 585 - 16);
+        let hover = Event::PointerMove { x: 100, y: 300, button: 0, pointer: 0 };
+        assert!(!handle(&mut g, &c, hover));
+        assert!(!handle(&mut g, &c, Event::FocusIn));
+        assert!(!handle(&mut g, &c, Event::KeyDown { key: key::A, mods: 0 }));
+        assert!(handle(&mut g, &c, Event::KeyDown { key: key::RIGHT, mods: 0 }));
+        let lay = layout(&c, &g.level);
+        let (x, y) = (lay.gx + lay.tile / 2, lay.gy + lay.tile / 2);
+        assert!(handle(&mut g, &c, Event::PointerDown { x, y, button: 1, pointer: 1 }));
+        assert!(!handle(&mut g, &c, Event::PointerDown { x: 0, y: lay.gy - 1, button: 1, pointer: 1 }));
     }
 }

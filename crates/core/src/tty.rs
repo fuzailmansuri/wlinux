@@ -13,6 +13,12 @@ use wasmtime_wasi::cli::{IsTerminal, StdinStream, StdoutStream};
 use wasmtime_wasi::p2::{InputStream, OutputStream, Pollable, StreamError, StreamResult};
 use wlx_api::{Pid, TtyPort, TtySink};
 
+/// Input waiting for readers (bytes), and the line being edited, are capped
+/// like a tty buffer; more is dropped. A guest that never reads but makes the
+/// terminal answer queries would otherwise grow host memory without end.
+const MAX_INPUT: usize = 64 * 1024;
+const MAX_LINE: usize = 4096;
+
 pub(crate) struct Tty {
     pub sink: Arc<dyn TtySink>,
     pub st: Mutex<TtyState>,
@@ -51,6 +57,9 @@ impl TtyState {
 
     /// One input byte in cooked mode. Returns the pid to SIGINT, if any.
     fn cooked(&mut self, b: u8, echo: &mut Vec<u8>) -> Option<Pid> {
+        if self.line.len() >= MAX_LINE && !matches!(b, b'\r' | b'\n' | 0x7f | 0x08 | 0x15 | 0x03 | 0x04) {
+            return None;
+        }
         match b {
             b'\r' | b'\n' => {
                 self.line.push(b'\n');
@@ -187,10 +196,18 @@ impl TtyPort for Tty {
             if s.closed || bytes.is_empty() {
                 return;
             }
+            // Empty end-of-file chunks count too.
+            let full = s.input.iter().map(|c| c.len() + 1).sum::<usize>() >= MAX_INPUT;
             if s.raw {
-                s.input.push_back(bytes.to_vec());
+                if !full {
+                    s.input.push_back(bytes.to_vec());
+                }
             } else {
                 for &b in bytes {
+                    // When full, keys that queue nothing still work (Ctrl-C).
+                    if full && !matches!(b, 0x03 | 0x7f | 0x08 | 0x15) {
+                        continue;
+                    }
                     if let Some(pid) = s.cooked(b, &mut echo) {
                         sigint = Some(pid);
                     }
@@ -361,6 +378,23 @@ mod tests {
         }
         assert_eq!(s.input.pop_front().unwrap(), b"ok");
         assert_eq!(s.input.pop_front().unwrap(), b"");
+    }
+
+    #[test]
+    fn input_is_bounded() {
+        let tty = Tty::new(Arc::new(NullSink), 80, 24, Weak::new());
+        // Cooked: an endless line stops growing; Enter still ends it.
+        tty.input(&vec![b'a'; MAX_LINE * 2]);
+        tty.input(b"\r");
+        assert_eq!(lock(&tty.st).input.pop_front().unwrap().len(), MAX_LINE + 1);
+        // Raw: a guest that never reads but keeps the terminal answering
+        // queries (ESC [ 6 n) must not grow host memory.
+        tty.set_raw(true);
+        for _ in 0..100_000 {
+            tty.input(b"\x1b[24;80R");
+        }
+        let queued: usize = lock(&tty.st).input.iter().map(Vec::len).sum();
+        assert!(queued <= MAX_INPUT + 64, "{queued}");
     }
 
     struct NullSink;

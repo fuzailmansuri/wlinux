@@ -167,6 +167,13 @@ the checks → fixes or returns findings → head integrates.
      ESC plus the US key.
    - Shell events sent while DisplayActivity is stopped are lost.
    - After a fresh-process restore, DisplayActivity should go home if there are no windows.
+   - `2>&1` and `>&2` in sh: add stdio kind LNX_STDIO_PARENT_FD (4) to abi/lnx_proc.h.
+   - sh: a `$(...)` capture over 64 KiB deadlocks; it needs to read while the command writes.
+   - Display speed: `present` allocates about 10 MB per frame, the whole scene is redrawn
+     every time, `blit_scaled` allocates, and `poll_event` wakes every poller.
+   - A process cap per session (e.g. 64) under the global 512, against fork bombs.
+   - Cosmetic: `ls -l` shows somebody/somegroup, `uname` says wasi, `date` is UTC,
+     and a sideloaded module without a manifest is named app-<hash>, not after its file.
 4. **Web version for iPhone and every device:** the same userland `.wasm` apps
    and ABI on a browser host (Web Workers per process, SharedArrayBuffer for
    blocking calls, the display server compiled to wasm drawing to a canvas),

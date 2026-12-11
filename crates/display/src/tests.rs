@@ -574,6 +574,24 @@ fn hostile_input_never_panics() {
 }
 
 #[test]
+fn frame_memory_is_bounded_per_owner() {
+    // Without a budget, one guest buffer presented to 64 windows would hold
+    // 64 x 64 MiB of host memory.
+    let d = display();
+    let a = d.create_window(1, "a", 0, 0, WIN_FIXED_SIZE).unwrap();
+    let b = d.create_window(1, "b", 0, 0, WIN_FIXED_SIZE).unwrap();
+    let big = vec![0u8; 4096 * 4096 * 4];
+    assert_eq!(d.present(1, a, &big, 4096, 4096, 4096 * 4), Ok(()));
+    assert_eq!(d.present(1, b, &[0; 4], 1, 1, 4), Err(Errno::Inval));
+    // Replacing a window's own frame is fine; other owners are unaffected.
+    assert_eq!(d.present(1, a, &big, 4096, 4096, 4096 * 4), Ok(()));
+    let c = d.create_window(2, "c", 0, 0, WIN_FIXED_SIZE).unwrap();
+    assert_eq!(d.present(2, c, &[0; 4], 1, 1, 4), Ok(()));
+    d.destroy_window(1, a).unwrap();
+    assert_eq!(d.present(1, b, &[0; 4], 1, 1, 4), Ok(()));
+}
+
+#[test]
 fn golden_phone_window() {
     let d = display();
     d.set_surface(360, 640, 160);

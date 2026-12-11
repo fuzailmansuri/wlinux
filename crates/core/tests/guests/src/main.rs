@@ -404,6 +404,11 @@ fn main() {
             let pid: i32 = arg(2).parse().unwrap_or(0);
             out(&format!("fg={}", unsafe { tty_set_foreground(pid) }));
         }
+        "grow" => {
+            let pages: usize = arg(2).parse().unwrap_or(0);
+            let r = core::arch::wasm32::memory_grow(0, pages);
+            out(if r == usize::MAX { "grow=err" } else { "grow=ok" });
+        }
         "notty" => {
             let (mut c, mut r) = (0, 0);
             let size = unsafe { tty_get_size(0, &mut c, &mut r) };

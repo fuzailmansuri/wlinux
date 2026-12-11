@@ -129,7 +129,8 @@ pub trait WindowHost: Send + Sync {
 
 /// What the display server needs from the runtime.
 pub trait ProcessControl: Send + Sync {
-    /// Terminate a process (signal numbers from abi/lnx_proc.h).
+    /// Signal a process and all its descendants (signal numbers from
+    /// abi/lnx_proc.h): closing an app also stops what it started.
     fn kill(&self, pid: Pid, sig: u32);
 }
 

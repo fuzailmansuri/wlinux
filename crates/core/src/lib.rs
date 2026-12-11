@@ -74,8 +74,9 @@ impl Kernel {
         Ok((pid, tty))
     }
 
+    /// Signals `pid` and all its descendants.
     pub fn kill(&self, pid: Pid, sig: u32) {
-        self.k.kill_pid(pid, sig);
+        self.k.kill_tree(pid, sig);
     }
 
     pub fn processes(&self) -> Vec<ProcInfo> {
@@ -117,6 +118,6 @@ impl Kernel {
 
 impl ProcessControl for Kernel {
     fn kill(&self, pid: Pid, sig: u32) {
-        self.k.kill_pid(pid, sig);
+        self.k.kill_tree(pid, sig);
     }
 }

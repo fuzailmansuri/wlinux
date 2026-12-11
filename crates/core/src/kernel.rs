@@ -11,11 +11,12 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::io::Read;
+use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use wasmtime::{Config, Engine, Linker, Module, Store, TypedFunc, UpdateDeadline};
+use wasmtime::{Config, Engine, Linker, Module, Store, StoreLimitsBuilder, TypedFunc, UpdateDeadline};
 use wasmtime_wasi::p1::WasiP1Ctx;
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 use wlx_api::{Errno, Pid, TtySink, WindowHost};
@@ -24,6 +25,11 @@ pub(crate) const SIGHUP: u32 = 1;
 pub(crate) const SIGINT: u32 = 2;
 const MAX_PROCS: usize = 512;
 const MAX_MODULE: u64 = 64 << 20;
+/// One guest's linear memory: past this, memory.grow fails (malloc returns
+/// null) instead of the whole app being killed by Android's low-memory killer.
+const MAX_MEMORY: usize = 512 << 20;
+/// Function table entries (8 bytes each); Rust and C guests use a few thousand.
+const MAX_TABLE: usize = 1 << 20;
 /// Kill also bumps the epoch, so this only bounds the worst case.
 const EPOCH_TICK: Duration = Duration::from_millis(100);
 const HOST_EXITS_KEPT: usize = 64;
@@ -542,11 +548,21 @@ impl KernelInner {
                 log::info!("pid {}: granted {path} does not exist", proc.pid);
                 continue;
             };
-            let host = fs::host_path(&self.rootfs, &real);
-            if !host.is_dir() {
+            // A guest-made symlink can point a granted directory anywhere:
+            // what it leads to must be granted too.
+            let Some(target) = req.grants.mode_for(&real) else {
+                log::warn!("pid {}: granted {path} leads to {real}, outside the grants", proc.pid);
                 continue;
-            }
-            let perms = if mode == FsMode::Rw && rw_allowed(&real) { FsPerms::ReadWrite } else { FsPerms::ReadOnly };
+            };
+            // Hand wasmtime the directory opened without following links, not
+            // a path it would follow (a link swapped in now could leave the rootfs).
+            let Ok(dir) = fs::open(&self.rootfs, &real, OFlags::RDONLY | OFlags::DIRECTORY) else {
+                continue;
+            };
+            let host = format!("/proc/self/fd/{}", dir.as_raw_fd());
+            // rw_allowed again: rule 1 must hold even if a grant ever skipped validation.
+            let rw = mode.min(target) == FsMode::Rw && rw_allowed(&real);
+            let perms = if rw { FsPerms::ReadWrite } else { FsPerms::ReadOnly };
             if let Err(e) = b.preopened_dir(&host, &path, perms) {
                 log::warn!("pid {}: preopen {path}: {e}", proc.pid);
             }
@@ -579,8 +595,16 @@ impl KernelInner {
             stdio: req.stdio,
             handles: BTreeMap::new(),
             next_handle: 1,
+            // One memory and one table, so the per-item limits bound the total.
+            limits: StoreLimitsBuilder::new()
+                .memory_size(MAX_MEMORY)
+                .memories(1)
+                .table_elements(MAX_TABLE)
+                .tables(1)
+                .build(),
         };
         let mut store = Store::new(&self.engine, ctx);
+        store.limiter(|c| &mut c.limits);
         store.set_epoch_deadline(1);
         store.epoch_deadline_callback(|st| {
             Ok(if st.data().proc.killed() { UpdateDeadline::Interrupt } else { UpdateDeadline::Continue(1) })
@@ -719,13 +743,6 @@ impl KernelInner {
             self.windows.wake(p.pid);
         }
         self.engine.increment_epoch();
-    }
-
-    pub fn kill_pid(&self, pid: Pid, sig: u32) {
-        let p = lock(&self.procs.table).procs.get(&pid).filter(|e| e.status.is_none()).map(|e| e.proc.clone());
-        if let Some(p) = p {
-            self.signal(&p, sig);
-        }
     }
 
     /// `pid` and all its descendants.

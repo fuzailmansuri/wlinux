@@ -10,6 +10,7 @@ use std::fs::File;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
+use wasmtime::StoreLimits;
 use wasmtime_wasi::async_trait;
 use wasmtime_wasi::cli::{InputFile, IsTerminal, OutputFile, StdinStream, StdoutStream};
 use wasmtime_wasi::p1::WasiP1Ctx;
@@ -253,6 +254,7 @@ pub(crate) struct ProcCtx {
     pub stdio: [Stdio; 3],
     pub handles: BTreeMap<u32, Handle>,
     pub next_handle: u32,
+    pub limits: StoreLimits,
 }
 
 impl ProcCtx {

@@ -97,7 +97,7 @@ impl Kernel {
     /// whose output goes to `sink`. Returns the leader pid and the tty port.
     pub fn spawn_on_tty(&self, argv: &[String], sink: Arc<dyn TtySink>, cols: u16, rows: u16)
         -> Result<(Pid, Arc<dyn TtyPort>), Errno>;
-    pub fn kill(&self, pid: Pid, sig: u32);
+    pub fn kill(&self, pid: Pid, sig: u32);            // pid and all its descendants
     pub fn processes(&self) -> Vec<ProcInfo>;          // pid, ppid, name, state
     pub fn apps(&self) -> Vec<Manifest>;               // Manifest: Serialize
     pub fn inspect_package(&self, wasm: &[u8]) -> Result<Manifest, String>;
@@ -106,6 +106,13 @@ impl Kernel {
 }
 impl ProcessControl for Kernel { .. }
 ```
+
+Limits (a guest that hits one gets an errno or a failed allocation, never
+takes the app down): 512 processes in all; per guest one memory of at most
+512 MiB and one table of at most 1M entries; tty input 64 KiB queued, a cooked
+line 4096 bytes; per owner 4096x4096 pixels of presented frames across its
+windows. A granted directory that is a symlink is honoured only if its target
+is granted too (at the smaller of the two modes).
 
 Implementation notes:
 - One `Engine`: Cranelift on arm64/x86_64, Pulley on 32-bit ARM (phase 3);

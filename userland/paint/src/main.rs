@@ -45,9 +45,55 @@ struct App {
     /// Last position per active pointer id.
     strokes: Vec<(u32, i32, i32)>,
     status: String,
+    mouse_down: bool,
 }
 
 impl App {
+    fn new(ui: i32) -> App {
+        let mut app = App {
+            frame: Canvas::new(1, 1),
+            pic: Canvas::new(1, 1),
+            ui,
+            colour: 0,
+            size: 1,
+            buttons: Vec::new(),
+            bar_h: 0,
+            strokes: Vec::new(),
+            status: "Draw below. Ctrl+S saves to Pictures.".into(),
+            mouse_down: false,
+        };
+        app.pic.clear(PAPER);
+        app
+    }
+
+    /// Handle one event (not Close). Returns whether the frame changed, so
+    /// the caller presents (a full-screen copy) only when needed.
+    fn on_event(&mut self, ev: Event) -> bool {
+        match ev {
+            Event::Resize { width, height } => self.resize(width, height),
+            Event::KeyDown { key: k, mods } if k == key::S && mods & MOD_CTRL != 0 => {
+                self.save();
+                self.redraw();
+            }
+            Event::KeyDown { key: k, .. } if (key::N1..=key::N0).contains(&k) => {
+                self.press(Button::Colour((k - key::N1) as usize));
+            }
+            // A mouse moving without a button held does not draw.
+            Event::PointerMove { pointer: 0, .. } if !self.mouse_down => return false,
+            Event::PointerDown { pointer: 0, .. } => {
+                self.mouse_down = true;
+                return self.pointer(ev);
+            }
+            Event::PointerUp { pointer: 0, .. } => {
+                self.mouse_down = false;
+                return self.pointer(ev);
+            }
+            Event::PointerDown { .. } | Event::PointerMove { .. } | Event::PointerUp { .. } => return self.pointer(ev),
+            _ => return false,
+        }
+        true
+    }
+
     fn layout(&mut self) {
         let b = 22 * self.ui; // button size
         let gap = 4 * self.ui;
@@ -151,28 +197,32 @@ impl App {
         };
     }
 
-    fn pointer(&mut self, ev: Event) {
+    /// Returns whether the frame changed.
+    fn pointer(&mut self, ev: Event) -> bool {
         match ev {
             Event::PointerDown { x, y, pointer, .. } => {
                 if y < self.bar_h {
-                    if let Some(b) = self.button_at(x, y) {
-                        self.press(b);
-                    }
-                    return;
+                    let Some(b) = self.button_at(x, y) else { return false };
+                    self.press(b);
+                    return true;
                 }
                 self.strokes.retain(|s| s.0 != pointer);
                 self.strokes.push((pointer, x, y));
                 self.paint(x, y, x, y);
+                true
             }
             Event::PointerMove { x, y, pointer, .. } => {
-                if let Some(i) = self.strokes.iter().position(|s| s.0 == pointer) {
-                    let (_, px, py) = self.strokes[i];
-                    self.strokes[i] = (pointer, x, y);
-                    self.paint(px, py, x, y);
-                }
+                let Some(i) = self.strokes.iter().position(|s| s.0 == pointer) else { return false };
+                let (_, px, py) = self.strokes[i];
+                self.strokes[i] = (pointer, x, y);
+                self.paint(px, py, x, y);
+                true
             }
-            Event::PointerUp { pointer, .. } => self.strokes.retain(|s| s.0 != pointer),
-            _ => {}
+            Event::PointerUp { pointer, .. } => {
+                self.strokes.retain(|s| s.0 != pointer);
+                false
+            }
+            _ => false,
         }
     }
 }
@@ -202,55 +252,47 @@ fn main() {
             std::process::exit(1);
         }
     };
-    let ui = gfx::display_info().map_or(1, |d| d.scale());
-    let mut app = App {
-        frame: Canvas::new(1, 1),
-        pic: Canvas::new(1, 1),
-        ui,
-        colour: 0,
-        size: 1,
-        buttons: Vec::new(),
-        bar_h: 0,
-        strokes: Vec::new(),
-        status: "Draw below. Ctrl+S saves to Pictures.".into(),
-    };
-    app.pic.clear(PAPER);
-    let mut mouse_down = false;
+    let mut app = App::new(gfx::display_info().map_or(1, |d| d.scale()));
     loop {
         // Block for the first event, then take whatever else is queued and
-        // present once.
+        // present once, if anything changed.
         let mut timeout = -1;
         let mut dirty = false;
         while let Some((_, ev)) = gfx::poll(timeout) {
             timeout = 0;
-            dirty = true;
-            match ev {
-                Event::Close => return,
-                Event::Resize { width, height } => app.resize(width, height),
-                Event::KeyDown { key: k, mods } => {
-                    if k == key::S && mods & MOD_CTRL != 0 {
-                        app.save();
-                        app.redraw();
-                    } else if (key::N1..=key::N0).contains(&k) {
-                        app.press(Button::Colour((k - key::N1) as usize));
-                    }
-                }
-                // A mouse moving without a button held does not draw.
-                Event::PointerMove { pointer: 0, .. } if !mouse_down => {}
-                Event::PointerDown { pointer: 0, .. } => {
-                    mouse_down = true;
-                    app.pointer(ev);
-                }
-                Event::PointerUp { pointer: 0, .. } => {
-                    mouse_down = false;
-                    app.pointer(ev);
-                }
-                Event::PointerDown { .. } | Event::PointerMove { .. } | Event::PointerUp { .. } => app.pointer(ev),
-                _ => {}
+            if ev == Event::Close {
+                return;
             }
+            dirty |= app.on_event(ev);
         }
         if dirty {
             let _ = win.present(&app.frame);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_visible_changes_need_a_present() {
+        let mut app = App::new(1);
+        assert!(app.on_event(Event::Resize { width: 300, height: 400 }));
+        let below_bar = app.bar_h + 20;
+        // Hovering, focus and unused keys change nothing on screen.
+        let hover = Event::PointerMove { x: 50, y: below_bar, button: 0, pointer: 0 };
+        assert!(!app.on_event(hover));
+        assert!(!app.on_event(Event::FocusIn));
+        assert!(!app.on_event(Event::KeyUp { key: key::A, mods: 0 }));
+        assert!(!app.on_event(Event::KeyDown { key: key::A, mods: 0 }));
+        // Drawing and palette keys do.
+        assert!(app.on_event(Event::KeyDown { key: key::N1 + 2, mods: 0 }));
+        assert!(app.on_event(Event::PointerDown { x: 50, y: below_bar, button: 1, pointer: 0 }));
+        assert!(app.on_event(Event::PointerMove { x: 60, y: below_bar + 5, button: 1, pointer: 0 }));
+        assert!(!app.on_event(Event::PointerUp { x: 60, y: below_bar + 5, button: 1, pointer: 0 }));
+        assert!(!app.on_event(hover));
+        // A touch on the toolbar between buttons does nothing either.
+        assert!(!app.on_event(Event::PointerDown { x: 299, y: app.bar_h - 1, button: 1, pointer: 1 }));
     }
 }

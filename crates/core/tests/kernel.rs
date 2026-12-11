@@ -530,6 +530,26 @@ fn sandbox_escapes() {
     assert!(!e.root.join("etc/evil").exists());
 }
 
+#[test]
+fn guest_memory_is_limited() {
+    let e = setup("memory");
+    assert!(e.output(&["t", "grow", "16"]).contains("grow=ok"));
+    // 64 KiB pages: 1 GiB more.
+    assert!(e.output(&["t", "grow", "16384"]).contains("grow=err"));
+}
+
+#[test]
+fn granted_dir_symlink_stays_in_grants() {
+    let e = setup("grantlink");
+    e.k.install(guest(), manifest("docs", Kind::Cli, grants(false, false, false, &[("/home/user/docs", Rw)]))).unwrap();
+    std::fs::write(e.root.join("tmp/secret"), "s").unwrap();
+    // Another app with /home/user rw can point the granted directory elsewhere.
+    symlink("../../tmp", e.root.join("home/user/docs")).unwrap();
+    let out = e.output(&["docs", "fs", "r:/home/user/docs/secret", "w:/home/user/docs/new"]);
+    assert!(out.contains("r:/home/user/docs/secret=err w:/home/user/docs/new=err"), "{out}");
+    assert!(!e.root.join("tmp/new").exists());
+}
+
 // ------------------------------------------------------------ packages
 
 fn leb(mut n: usize) -> Vec<u8> {
