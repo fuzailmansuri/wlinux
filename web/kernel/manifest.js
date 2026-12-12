@@ -396,6 +396,8 @@ export function intersect(child, parent) {
 export const MANIFEST_SECTION = 'wlinux.manifest';
 /** 512 MiB in 64 KiB pages. */
 export const MAX_MEMORY_PAGES = 8192;
+/** One table of at most 1M entries (docs/ARCHITECTURE.md limits). */
+export const MAX_TABLE = 1 << 20;
 
 class Reader {
   constructor(b, pos, end) { this.b = b; this.pos = pos; this.end = end; }
@@ -445,14 +447,15 @@ const isComponent = (b) => b.length >= 8 && b[0] === 0 && b[1] === 0x61 && b[2] 
  * Function bodies are not validated here (the compiler does that at spawn).
  * @param {Uint8Array} wasm
  * @returns {{importsGfx: boolean, manifest: undefined | {ok: Manifest} | {err: string},
- *   memory: undefined | {start: number, end: number, count: number, limits: {flags: number, min: number, max?: number}}}}
+ *   memory: undefined | Section, table: undefined | Section & {ref: Uint8Array}}}
+ * @typedef {{start: number, end: number, count: number, limits: {flags: number, min: number, max?: number}}} Section
  */
 export function checkModule(wasm) {
   if (isComponent(wasm)) {
     throw new Error('this is a WebAssembly component (WASI preview 2); wlinux runs wasm32-wasip1 command modules only');
   }
   if (!isCore(wasm)) throw new Error('not a WebAssembly module');
-  let start = false, memory = false, importsGfx = false, manifest, mem;
+  let start = false, memory = false, importsGfx = false, manifest, mem, table;
   const r = new Reader(wasm, 8, wasm.length);
   try {
     while (r.pos < wasm.length) {
@@ -483,8 +486,7 @@ export function checkModule(wasm) {
           s.name();
           const kind = s.u8();
           if (kind === 0) s.leb();
-          else if (kind === 1) { s.valtype(); s.limits(); }
-          else if (kind === 2) s.limits();
+          else if (kind === 1 || kind === 2) throw new Error('\u0000the module imports a memory or table: not a wasm32-wasip1 command');
           else if (kind === 3) { s.valtype(); s.u8(); }
           else if (kind === 4) { s.u8(); s.leb(); }
           else throw new Error(`unknown import kind ${kind}`);
@@ -493,9 +495,23 @@ export function checkModule(wasm) {
             throw new Error(`\u0000imports from unknown module ${JSON.stringify(mod)}: not a wasm32-wasip1 command`);
           }
         }
+      } else if (id === 4) {
+        // As the Rust core's StoreLimits: one table, one memory, of a kind it can cap.
+        const count = s.leb();
+        if (count > 1) throw new Error('\u0000the module has more than one table');
+        if (count === 1) {
+          const ref = s.pos;
+          if (s.u8() === 0x40) throw new Error('\u0000the module has a table with an initializer');
+          s.pos = ref;
+          s.valtype();
+          table = { start: at, end: s.end, count, ref: wasm.subarray(ref, s.pos), limits: s.limits() };
+          if (table.limits.flags > 1) throw new Error('\u0000the module has a 64-bit table');
+        }
       } else if (id === 5) {
         const count = s.leb();
-        mem = { start: at, end: s.end, count, limits: count === 1 ? s.limits() : { flags: -1, min: 0 } };
+        if (count !== 1) throw new Error('\u0000the module must have exactly one memory');
+        mem = { start: at, end: s.end, count, limits: s.limits() };
+        if (mem.limits.flags > 1) throw new Error('\u0000the module has a shared, 64-bit or custom-page memory');
       } else if (id === 7) {
         for (let n = s.leb(); n > 0; n--) {
           const name = s.name();
@@ -513,7 +529,7 @@ export function checkModule(wasm) {
   }
   if (!start) throw new Error('no _start export: this is a library or reactor, not a wasm32-wasip1 command');
   if (!memory) throw new Error('the module does not export its memory');
-  return { importsGfx, manifest, memory: mem };
+  return { importsGfx, manifest, memory: mem, table };
 }
 
 function leb(n) {
@@ -528,25 +544,44 @@ function leb(n) {
 }
 
 /**
- * Gives the module's memory a maximum of 512 MiB (docs/ARCHITECTURE.md
- * limits): past it memory.grow fails, so malloc returns null instead of
- * the tab running out of memory. Returns the bytes to compile, or null if
- * the module needs more than the limit to start.
+ * Gives the module's memory a maximum of 512 MiB and its table one of 1M
+ * entries (docs/ARCHITECTURE.md limits): past them memory.grow and
+ * table.grow fail, so malloc returns null instead of the tab running out of
+ * memory. Returns the bytes to compile, or null if the module needs more
+ * than the limits to start.
  * @param {Uint8Array} wasm
- * @param {ReturnType<typeof checkModule>['memory']} mem
+ * @param {ReturnType<typeof checkModule>} info
  */
-export function limitMemory(wasm, mem) {
-  if (!mem || mem.count !== 1 || (mem.limits.flags !== 0 && mem.limits.flags !== 1)) return wasm;
-  const { min, max } = mem.limits;
-  if (min > MAX_MEMORY_PAGES) return null;
-  if (max !== undefined && max <= MAX_MEMORY_PAGES) return wasm;
-  const body = [1, 1, ...leb(min), ...leb(MAX_MEMORY_PAGES)];
-  const section = new Uint8Array([5, ...leb(body.length), ...body]);
-  const out = new Uint8Array(wasm.length - (mem.end - mem.start) + section.length);
-  out.set(wasm.subarray(0, mem.start), 0);
-  out.set(section, mem.start);
-  out.set(wasm.subarray(mem.end), mem.start + section.length);
+export function limitModule(wasm, { memory, table }) {
+  if (!memory || memory.count !== 1 || memory.limits.flags > 1) return null;
+  const edits = [];
+  const m = capped(memory.limits, MAX_MEMORY_PAGES);
+  if (m === null) return null;
+  if (m) edits.push([memory.start, memory.end, 5, [1, ...m]]);
+  if (table) {
+    const t = table.limits.flags > 1 ? null : capped(table.limits, MAX_TABLE);
+    if (t === null) return null;
+    if (t) edits.push([table.start, table.end, 4, [1, ...table.ref, ...t]]);
+  }
+  if (!edits.length) return wasm;
+  edits.sort((a, b) => a[0] - b[0]);
+  const parts = [];
+  let at = 0;
+  for (const [start, end, id, body] of edits) {
+    parts.push(wasm.subarray(at, start), Uint8Array.from([id, ...leb(body.length), ...body]));
+    at = end;
+  }
+  parts.push(wasm.subarray(at));
+  const out = new Uint8Array(parts.reduce((n, b) => n + b.length, 0));
+  parts.reduce((n, b) => (out.set(b, n), n + b.length), 0);
   return out;
+}
+
+/** `limits` re-encoded with maximum `cap`; undefined if already within it, null if the minimum exceeds it. */
+function capped({ min, max }, cap) {
+  if (min > cap) return null;
+  if (max !== undefined && max <= cap) return undefined;
+  return [1, ...leb(min), ...leb(cap)];
 }
 
 /**

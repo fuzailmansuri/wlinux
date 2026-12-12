@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { E } from '../abi.js';
 import { absolute, isUnder, normalize, rwAllowed } from '../paths.js';
 import {
-  checkModule, intersect, limitMemory, manifestJson, modeFor, parseManifest, parseToml, toToml, unknownModule,
-  defaultManifest, MAX_MEMORY_PAGES,
+  checkModule, intersect, limitModule, manifestJson, modeFor, parseManifest, parseToml, toToml, unknownModule,
+  defaultManifest, MAX_MEMORY_PAGES, MAX_TABLE,
 } from '../manifest.js';
 import { Vfs } from '../vfs.js';
+import { wasiOps } from '../wasi.js';
 import { MAX_INPUT, MAX_LINE, Tty } from '../tty.js';
 import { Pipe, PIPE_CAP } from '../pipe.js';
 import { leb, tinyModule, withManifest } from './wasm.mjs';
@@ -130,16 +131,49 @@ test('module checks', async () => {
 test('guest memory is capped at 512 MiB', async () => {
   // No maximum: one is added, and growing past it fails.
   const w = tinyModule([0, 1]);
-  const limited = limitMemory(w, checkModule(w).memory);
+  const limited = limitModule(w, checkModule(w));
   const inst = await WebAssembly.instantiate(await WebAssembly.compile(limited));
   const mem = inst.exports.memory;
   assert.throws(() => mem.grow(MAX_MEMORY_PAGES));
   assert.equal(mem.grow(15), 1);
   // A smaller maximum is kept; a minimum past the cap cannot run.
   const small = tinyModule([1, 1, 2]);
-  assert.equal(limitMemory(small, checkModule(small).memory), small);
+  assert.equal(limitModule(small, checkModule(small)), small);
   const big = tinyModule([0, ...leb(MAX_MEMORY_PAGES + 1)]);
-  assert.equal(limitMemory(big, checkModule(big).memory), null);
+  assert.equal(limitModule(big, checkModule(big)), null);
+});
+
+test('memories and tables the limits cannot cap are refused', () => {
+  // Shared (4 GiB maximum), 64-bit, custom page size; two memories; an imported one.
+  for (const limits of [[3, 1, ...leb(65536)], [4, 1], [8, 1, 16]]) {
+    assert.throws(() => checkModule(tinyModule(limits)), /shared, 64-bit or custom-page/);
+  }
+  const two = tinyModule([0, 1]);
+  const at = two.indexOf(5, 8); // the memory section: [5, size, count=1, 0, 1]
+  const twoMems = Uint8Array.from([...two.subarray(0, at), 5, 5, 2, 0, 1, 0, 1, ...two.subarray(at + 5)]);
+  assert.throws(() => checkModule(twoMems), /exactly one memory/);
+  assert.throws(() => checkModule(Uint8Array.from([...tinyModule().subarray(0, 8), 2, 10, 1, 3, 101, 110, 118, 1, 109, 2, 0, 1])),
+    /imports a memory or table/);
+});
+
+test('the table is capped at 1M entries', async () => {
+  // No maximum, or a larger one: capped, and the module still compiles.
+  for (const t of [[0, 1], [1, 1, ...leb(10_000_000)]]) {
+    const w = tinyModule([0, 1], [], [0x0b], t);
+    const limited = limitModule(w, checkModule(w));
+    assert.deepEqual(checkModule(limited).table.limits, { flags: 1, min: 1, max: MAX_TABLE });
+    assert.deepEqual(checkModule(limited).memory.limits, { flags: 1, min: 1, max: MAX_MEMORY_PAGES });
+    await WebAssembly.compile(limited);
+  }
+  const ok = tinyModule([1, 1, 1], [], [0x0b], [1, 0, 4]);
+  assert.equal(limitModule(ok, checkModule(ok)), ok);
+  const big = tinyModule([1, 1, 1], [], [0x0b], [0, ...leb(MAX_TABLE + 1)]);
+  assert.equal(limitModule(big, checkModule(big)), null);
+  const two = tinyModule([0, 1], [], [0x0b], [0, 1]);
+  const at = two.indexOf(4, 8 + 6); // the table section, after the type section
+  assert.equal(two[at + 2], 1);
+  const twoTables = Uint8Array.from([...two.subarray(0, at), 4, 7, 2, 0x70, 0, 1, 0x70, 0, 1, ...two.subarray(at + 6)]);
+  assert.throws(() => checkModule(twoTables), /more than one table/);
 });
 
 // ------------------------------------------------------------ VFS
@@ -191,6 +225,31 @@ test('resolve follows symlinks inside the VFS', () => {
   assert.equal(errno(() => v.resolve('/bin/loop')), E.INVAL);
   assert.equal(errno(() => v.resolve('/bin/x')), E.NOENT);
   assert.equal(v.resolve('/bin/x', true), '/bin/x');
+});
+
+test('a read-only file never gets a writable hard link', () => {
+  const v = new Vfs();
+  const root = v.root;
+  const home = v.mkdirp('/home/user');
+  v.writeFile('/etc/apps/t.toml', enc.encode('grants'));
+  v.writeFile('/home/user/f', enc.encode('f'));
+  // A system app: "/" read-only, /home/user writable.
+  const p = { fds: new Map([[3, { k: 'dir', node: root, rw: false, preopen: '/' }], [4, { k: 'dir', node: home, rw: true, preopen: '/home/user' }]]) };
+  const k = { vfs: v };
+  assert.equal(errno(() => wasiOps.path_link(k, p, [3, 0, 'etc/apps/t.toml', 4, 'mine'])), E.PERM);
+  assert.equal(errno(() => wasiOps.path_link(k, p, [3, 0, 'home/user/f', 4, 'g'])), E.PERM);
+  assert.ok(!v.lookup('/home/user/mine') && v.lookup('/etc/apps/t.toml').nlink === 1);
+  assert.equal(wasiOps.path_link(k, p, [4, 0, 'f', 4, 'g']), 0);
+  assert.equal(v.lookup('/home/user/g'), v.lookup('/home/user/f'));
+});
+
+test('symlinks with absolute targets cannot be made', () => {
+  const v = new Vfs();
+  const home = v.mkdirp('/home/user');
+  const p = { fds: new Map([[3, { k: 'dir', node: home, rw: true, preopen: '/home/user' }]]) };
+  assert.equal(wasiOps.path_symlink({ vfs: v }, p, ['/etc', 3, 'etc']), E.PERM);
+  assert.equal(wasiOps.path_symlink({ vfs: v }, p, ['../x', 3, 'up']), 0);
+  assert.deepEqual([v.lookup('/home/user/etc'), v.lookup('/home/user/up').target], [undefined, '../x']);
 });
 
 test('vfs changes are reported by path', () => {

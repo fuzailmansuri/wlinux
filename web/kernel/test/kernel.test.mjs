@@ -10,7 +10,8 @@ import { Kernel } from '../proc.js';
 import { Tty } from '../tty.js';
 import { Vfs } from '../vfs.js';
 import { nodeWorker, ROOT } from './helpers.mjs';
-import { withManifest } from './wasm.mjs';
+import { checkModule, MAX_MEMORY_PAGES } from '../manifest.js';
+import { callModule, leb, tinyModule, withManifest } from './wasm.mjs';
 
 const T_WASM = `${ROOT}target/core-test-guests/wasm32-wasip1/release/t.wasm`;
 const skip = fs.existsSync(T_WASM) ? false : 'no t.wasm: run `scripts/build cargo test -p wlx-core` once';
@@ -233,6 +234,22 @@ test('hostile pointers', { skip }, async () => {
   contains(await e.output(['t', 'badptr']), 'pipe=21 wait=21 list=21 read=8 spawn=21 argc=28 close=8 sig=28 size=21 mode=28');
 });
 
+test('guest-supplied counts are bounded', { skip }, async () => {
+  const e = setup();
+  const status = async (mod, fn, args, pages) => {
+    e.k.install(callModule(mod, fn, args, pages), manifest('c', 'cli', grants(false, false, false, [])));
+    return (await e.run(['c']))[0];
+  };
+  // fd_write(1, iovs = 0, n, nwritten = 0): n empty iovecs, all inside memory.
+  assert.equal(await status('wasi_snapshot_preview1', 'fd_write', [1, 0, 1024, 0]), 0);
+  assert.equal(await status('wasi_snapshot_preview1', 'fd_read', [99, 0, 1025, 0]), E.INVAL);
+  assert.equal(await status('wasi_snapshot_preview1', 'fd_write', [1, 0, 1025, 0]), E.INVAL);
+  // poll_oneoff(in = 0, out = 0, nsubs, nevents = 0): zeroed subscriptions are clocks that fire at once.
+  assert.equal(await status('wasi_snapshot_preview1', 'poll_oneoff', [0, 0, 4096, 0], 4), 0);
+  assert.equal(await status('wasi_snapshot_preview1', 'poll_oneoff', [0, 0, 4097, 0], 4), E.INVAL);
+  assert.equal(await status('wasi_snapshot_preview1', 'poll_oneoff', [0, 0, -1, 0], 4), E.INVAL);
+});
+
 test('tty cooked mode', { skip }, async () => {
   const e = setup();
   const { pid, tty, sink } = await e.start(['t', 'readline']);
@@ -447,4 +464,45 @@ test('the process table is limited', { skip }, async () => {
   await assert.rejects(e.k.launch('t', ['exit', '0']), (x) => x === E.AGAIN);
   e.k.procs.clear();
   assert.equal(await e.exit(await e.k.launch('t', ['exit', '0'])), 0);
+});
+
+test('a polling guest holds one deadline timer', () => {
+  const k = new Kernel({ vfs: new Vfs(), display: null, newWorker: nodeWorker });
+  const live = new Set();
+  const { setTimeout: st, clearTimeout: ct } = globalThis;
+  globalThis.setTimeout = (f, ms) => {
+    const h = st(f, ms);
+    live.add(h);
+    return h;
+  };
+  globalThis.clearTimeout = (h) => {
+    live.delete(h);
+    ct(h);
+  };
+  try {
+    // poll_oneoff / poll_event with an hour's timeout on a ready fd, in a loop.
+    const p = { dead: false, pollTimer: 0, stdio: [], handles: new Map(), fds: new Map(), inTable: false };
+    for (let i = 0; i < 1000; i++) k.timer(p, 3_600_000);
+    assert.equal(live.size, 1);
+    k.finish(p, 0);
+    assert.equal(live.size, 0, 'an exited process holds no timer');
+  } finally {
+    Object.assign(globalThis, { setTimeout: st, clearTimeout: ct });
+    live.forEach(ct);
+  }
+});
+
+test('module bytes are never sent without the limits', () => {
+  const vfs = new Vfs();
+  const k = new Kernel({ vfs, display: null, newWorker: nodeWorker });
+  const big = vfs.writeFile('/bin/big.wasm', tinyModule([0, ...leb(MAX_MEMORY_PAGES + 1)]));
+  assert.throws(() => k.moduleBytes(big), (x) => x === E.NOEXEC);
+  const ok = vfs.writeFile('/bin/ok.wasm', tinyModule([0, 1]));
+  assert.equal(checkModule(k.moduleBytes(ok)).memory.limits.max, MAX_MEMORY_PAGES);
+  // A guest asks for bytes ('nobytes') after the file changed: the start fails, the kernel goes on.
+  const failed = [];
+  const p = { dead: false, inTable: false, startMsg: {}, worker: { postMessage() {}, terminate() {} }, stdio: [], fds: new Map(),
+    onFail: (e) => failed.push(e) };
+  k.onGuest(p, { t: 'nobytes' }, big);
+  assert.deepEqual([failed, p.dead], [[E.NOEXEC], true]);
 });

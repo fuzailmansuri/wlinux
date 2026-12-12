@@ -3,7 +3,8 @@
 // the main thread's ops: {id, op, args} → {id, result} or {id, error}.
 // It pushes {event: "frame", width, height, pixels} (one in flight until
 // {op: "frameDone"}), {event: "shell", name}, and {event: "fatal", message}
-// if the display traps, after which it answers nothing.
+// if the display traps or a guest worker loaded another build's guest.js
+// (the page outlived a deploy), after which it answers nothing.
 //
 // Op results (the JNI surface's JSON, as plain values):
 //   init, resize, setDesktopMode, touch, mouse, scroll, key, text,

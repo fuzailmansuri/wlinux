@@ -5,7 +5,7 @@
 
 import { CHANNEL_BYTES, CHUNK, E, HEADER, KILL, LEN, RET, SIGHUP, SIGINT, STATE, TOTAL, VALS } from './abi.js';
 import {
-  checkModule, defaultManifest, intersect, limitMemory, manifestJson, modeFor, parseManifest,
+  checkModule, defaultManifest, intersect, limitModule, manifestJson, modeFor, parseManifest,
   toToml, unknownModule, validated, validName, view,
 } from './manifest.js';
 import { absolute, rwAllowed } from './paths.js';
@@ -20,6 +20,8 @@ const HOST_EXITS_KEPT = 64;
 const KILL_GRACE_MS = 1000;
 const FILE_READ = 1, FILE_WRITE = 2, FILE_CREATE = 4, FILE_TRUNC = 8, FILE_APPEND = 16;
 const enc = new TextEncoder();
+/** This kernel's build (scripts/web build writes build.js; 'dev' without it). guest.js checks it. */
+const BUILD = import('./build.js').then((m) => m.BUILD, () => 'dev');
 
 /**
  * @typedef {import('./wasi.js').Stdio} Stdio
@@ -68,6 +70,8 @@ class Proc {
     /** Answer bytes not yet sent (more than one chunk). */
     this.rest = null;
     this.killTimer = 0;
+    /** The deadline of its current poll_oneoff or poll_event (one at a time). */
+    this.pollTimer = 0;
     this.onReady = null;
     this.onFail = null;
     this.startMsg = null;
@@ -117,7 +121,9 @@ function defaultEnv(cwd, tty) {
 export class Kernel {
   /**
    * @param {{vfs: import('./vfs.js').Vfs, display: any, newWorker: (name: string) => WorkerLike,
-   *   onInstall?: (name: string, wasm: Uint8Array, toml: string) => void, onUninstall?: (name: string) => void}} o
+   *   onInstall?: (name: string, wasm: Uint8Array, toml: string) => void, onUninstall?: (name: string) => void,
+   *   onStale?: () => void}} o
+   *   onStale: a guest worker runs another build's guest.js (the page outlived a deploy).
    */
   constructor(o) {
     this.vfs = o.vfs;
@@ -126,6 +132,9 @@ export class Kernel {
     this.newWorker = o.newWorker;
     this.onInstall = o.onInstall ?? (() => {});
     this.onUninstall = o.onUninstall ?? (() => {});
+    this.onStale = o.onStale ?? (() => {});
+    /** @type {Promise<string>} sent in every start message */
+    this.build = BUILD;
     /** @type {Map<number, Proc>} the process table (pids only grow, so it is in pid order) */
     this.procs = new Map();
     this.nextPid = 1;
@@ -140,6 +149,8 @@ export class Kernel {
     /** Exit statuses of host-started processes, for waitExit. */
     this.hostExits = new Map();
     this.exitWaiters = new Map();
+    /** Names of the bundled apps (rootfs etc/apps/*.toml): never replaced by install. */
+    this.builtins = new Set();
   }
 
   // ---------------------------------------------------------- modules
@@ -157,7 +168,7 @@ export class Kernel {
         console.info(`not runnable: ${e.message}`);
         throw E.NOEXEC;
       }
-      const limited = limitMemory(bytes, info.memory);
+      const limited = limitModule(bytes, info);
       if (!limited) throw E.NOEXEC;
       try {
         return await WebAssembly.compile(limited);
@@ -251,6 +262,7 @@ export class Kernel {
   install(wasm, manifest) {
     checkModule(wasm);
     const m = validated(manifest);
+    if (this.builtins.has(m.name)) throw new Error(`${m.name} is a built-in app`);
     for (const other of this.apps()) {
       if (other.name === m.name) continue;
       const c = m.commands.find((x) => other.commands.includes(x));
@@ -452,7 +464,7 @@ export class Kernel {
       p.fds.set(1, { k: 'stdio', slot: 1 });
       p.fds.set(2, { k: 'stdio', slot: 2 });
       this.preopens(req.grants, pid).forEach((e, i) => p.fds.set(3 + i, e));
-      return await this.startGuest(p, module, node, req.argv, req.env);
+      return await this.startGuest(p, module, node, req.argv, req.env, await this.build);
     } catch (e) {
       if (p) this.discard(p);
       else req.stdio.forEach(releaseStdio);
@@ -462,7 +474,7 @@ export class Kernel {
     }
   }
 
-  startGuest(p, module, node, argv, env) {
+  startGuest(p, module, node, argv, env, build) {
     return new Promise((resolve, reject) => {
       const sab = new SharedArrayBuffer(CHANNEL_BYTES);
       p.ch = new Int32Array(sab, 0, HEADER / 4);
@@ -476,7 +488,7 @@ export class Kernel {
         e?.preventDefault?.();
         this.guestFailed(p, e?.message ?? 'worker error');
       };
-      const start = { t: 'start', sab, pid: p.pid, argv, env: env.map(([k, v]) => `${k}=${v}`), gfx: p.grants.gfx };
+      const start = { t: 'start', build, sab, pid: p.pid, argv, env: env.map(([k, v]) => `${k}=${v}`), gfx: p.grants.gfx };
       p.startMsg = start;
       if (this.cloneModules) {
         try {
@@ -490,10 +502,17 @@ export class Kernel {
     });
   }
 
-  /** The bytes a guest compiles itself when modules cannot be posted. */
+  /** The bytes a guest compiles itself when modules cannot be posted (never without the limits). */
   moduleBytes(node) {
     const bytes = node.data.slice(0, node.size);
-    return limitMemory(bytes, checkModule(bytes).memory) ?? bytes;
+    let limited;
+    try {
+      limited = limitModule(bytes, checkModule(bytes));
+    } catch {
+      limited = null;
+    }
+    if (!limited) throw E.NOEXEC;
+    return limited;
   }
 
   guestFailed(p, message) {
@@ -556,10 +575,19 @@ export class Kernel {
       case 'fail':
         this.guestFailed(p, m.error);
         break;
+      case 'stale':
+        // guest.js and this kernel are different builds: their protocols may differ.
+        this.onStale();
+        this.guestFailed(p, 'guest.js is from another build');
+        break;
       case 'nobytes':
         // The module arrived as an unusable clone (messageerror): send bytes from now on.
         this.cloneModules = false;
-        p.worker.postMessage({ ...p.startMsg, bytes: this.moduleBytes(node) });
+        try {
+          p.worker.postMessage({ ...p.startMsg, bytes: this.moduleBytes(node) });
+        } catch {
+          this.guestFailed(p, 'the program changed while starting');
+        }
         break;
     }
   }
@@ -648,8 +676,10 @@ export class Kernel {
 
   /** Retries `p`'s blocked call after `ms` (deadlines of poll_oneoff and poll_event). */
   timer(p, ms) {
+    // One per process: a guest polling in a loop must not pile up timers.
+    clearTimeout(p.pollTimer);
     if (!(ms < 2 ** 31 - 1)) return; // never, in practice (setTimeout would fire at once)
-    setTimeout(() => {
+    p.pollTimer = setTimeout(() => {
       p.woken = true;
       this.kick();
     }, Math.max(0, ms));
@@ -671,6 +701,7 @@ export class Kernel {
     if (p.dead) return;
     p.dead = true;
     clearTimeout(p.killTimer);
+    clearTimeout(p.pollTimer);
     p.worker?.terminate();
     p.pending = null;
     this.blocked.delete(p);

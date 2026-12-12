@@ -4,7 +4,9 @@
 // reload test is the browser one (web/tests/kernel-e2e.spec.mjs).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { boot, haveRootfs } from './helpers.mjs';
+import { E } from '../abi.js';
+import { System } from '../system.js';
+import { boot, haveRootfs, nodeWorker } from './helpers.mjs';
 import { spinModule } from './wasm.mjs';
 
 const skip = haveRootfs() ? false : 'no web/rootfs or display.wasm: run `scripts/web build`';
@@ -61,6 +63,20 @@ test('ops: apps, files under /home/user, flush', { skip }, async () => {
   await assert.rejects(op('nope'), /unknown op/);
 });
 
+test('a built-in app cannot be replaced; a sideloaded one can', { skip }, async () => {
+  const op = (o, a) => b.sys.op(o, a);
+  const bytes = spinModule();
+  const install = (name, commands) => op('installPackage', { bytes, manifestJson: JSON.stringify({
+    name, title: name, version: '1', kind: 'cli', commands, launcher: false, grants: { system: true, proc: true, gfx: false, fs: [] },
+  }) });
+  const sh = b.sys.vfs.lookup('/bin/sh.wasm');
+  assert.deepEqual(await install('sh', ['sh2']), { error: 'sh is a built-in app' });
+  assert.equal(b.sys.vfs.lookup('/bin/sh.wasm'), sh);
+  assert.deepEqual(await install('side', ['side']), { ok: true });
+  assert.deepEqual(await install('side', ['side2']), { ok: true });
+  assert.equal(await op('uninstall', { app: 'side' }), true);
+});
+
 test('a guest that spins forever is killed', { skip }, async () => {
   const wasm = spinModule();
   const { manifest } = await b.sys.op('inspectPackage', { bytes: wasm });
@@ -87,4 +103,48 @@ test('a guest that spins forever is killed', { skip }, async () => {
   await b.sys.op('kill', { pid });
   assert.equal(await b.sys.kernel.waitExit(pid), 137);
   assert.equal(await b.sys.op('uninstall', { app: manifest.name }), true);
+});
+
+test('restore takes only what a guest could have made under /home/user', async () => {
+  const sys = new System({ post() {}, persist: false });
+  const v = sys.vfs;
+  v.writeFile('/bin/sh.wasm', Uint8Array.of(1));
+  const data = Uint8Array.of(7);
+  // Tampered IndexedDB records, then good ones.
+  await sys.restore({
+    files: async () => [
+      { path: '/home/user/../../bin/sh.wasm', type: 'file', data },
+      { path: '/home/user/../../bin/x', type: 'dir' },
+      { path: '/home/username', type: 'dir' },
+      { path: 42, type: 'dir' },
+      { path: '/home/user/abs', type: 'symlink', target: '/bin' },
+      { path: '/home/user/nul', type: 'symlink', target: 'a\0b' },
+      { path: '/home/user/num', type: 'symlink', target: 5 },
+      { path: '/home/user/str', type: 'file', data: 'text' },
+      { path: '/home/user/obj', type: 'file', data: { length: 2 ** 40 } },
+      { path: '/home/user/ok', type: 'file', data, mtime: '5' },
+      { path: '/home/user/rel', type: 'symlink', target: '../../bin' },
+    ],
+    apps: async () => [],
+  });
+  assert.deepEqual([...v.lookup('/bin/sh.wasm').data], [1]);
+  assert.ok(!v.lookup('/bin/x') && !v.lookup('/home/username'));
+  assert.deepEqual([...v.lookup('/home/user').children.keys()].sort(), ['ok', 'rel']);
+  // A relative link out of /home/user is kept (a guest can make one) but leads nowhere.
+  assert.throws(() => sys.fsList('/home/user/rel'), (e) => e === E.NOTCAPABLE);
+});
+
+test('a guest worker from another build stops the system', async () => {
+  const posted = [];
+  const sys = new System({ post: (m) => posted.push(m), newWorker: nodeWorker, persist: false });
+  sys.kernel.install(spinModule(), {
+    name: 'spin', title: '', version: '1', kind: 'cli', commands: ['spin'], launcher: false,
+    grants: { gfx: false, proc: false, system: false, fs: [] },
+  });
+  // An old kernel (still running in a page left open) meets a freshly fetched guest.js.
+  sys.kernel.build = Promise.resolve('older-build');
+  await assert.rejects(sys.kernel.launch('spin'), (e) => e === E.NOEXEC);
+  assert.deepEqual(posted, [{ event: 'fatal', message: 'wlinux was updated. Reload to use the new version.' }]);
+  assert.ok(sys.fatal);
+  assert.deepEqual(sys.kernel.processes(), []);
 });

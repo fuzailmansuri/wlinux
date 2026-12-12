@@ -13,6 +13,11 @@ import { CHUNK, E, HEADER, KILL, LEN, NVALS, RET, STATE, TOTAL, VALS } from './a
 const PATH_MAX = 4096;
 const TITLE_MAX = 1024;
 const ARGS_MAX = 1 << 20;
+// Linux's IOV_MAX, and a bound on poll_oneoff subscriptions (wasi-libc's
+// poll makes at most two per fd, plus a timeout): past them EINVAL, so a
+// guest cannot make this worker or the kernel build arrays of millions.
+const IOV_MAX = 1024;
+const SUBS_MAX = 4096;
 
 /** proc_exit unwinds the guest with this. */
 class Exit {
@@ -27,6 +32,9 @@ let args = [], env = [];
 const enc = new TextEncoder();
 const utf8 = new TextDecoder('utf-8', { fatal: true });
 
+/** This file's build, which must be the kernel's (proc.js; scripts/web build writes build.js). */
+const BUILD = import('./build.js').then((m) => m.BUILD, () => 'dev');
+
 let started = false;
 self.onmessage = (e) => {
   if (e.data?.t !== 'start' || (started && !e.data.bytes)) return;
@@ -37,6 +45,12 @@ self.onmessage = (e) => {
 self.onmessageerror = () => self.postMessage({ t: 'nobytes' });
 
 async function run(m) {
+  if (m.build !== (await BUILD)) {
+    // A page left open across a deploy: the kernel is older code than this file.
+    self.postMessage({ t: 'stale' });
+    self.close();
+    return;
+  }
   ch = new Int32Array(m.sab, 0, HEADER / 4);
   chData = new Uint8Array(m.sab, HEADER, CHUNK);
   pid = m.pid;
@@ -188,6 +202,7 @@ function strings(ptr, len, count) {
 function iovecs(iovs, n) {
   iovs = U(iovs);
   n = U(n);
+  if (n > IOV_MAX) throw E.INVAL;
   chk(iovs, n * 8);
   const v = dv();
   const out = [];
@@ -616,7 +631,7 @@ function listGet(list, ptrs, buf) {
  */
 function poll_oneoff(inp, out, nsubs, nevents) {
   [inp, out, nsubs, nevents] = [U(inp), U(out), U(nsubs), U(nevents)];
-  if (nsubs === 0) return E.INVAL;
+  if (nsubs === 0 || nsubs > SUBS_MAX) return E.INVAL;
   chk(out, nsubs * 32);
   chk(nevents, 4);
   chk(inp, nsubs * 48);

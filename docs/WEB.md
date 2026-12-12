@@ -144,6 +144,27 @@ method) is fatal: on one thread a lock held at the trap stays held, so every
 later call would trap too. The kernel does not retry or reload it; it posts
 `{event: "fatal", message}` and stops answering ops.
 
+## Kernel limits on the web
+
+The same guarantees as crates/core (docs/ARCHITECTURE.md), with these limits
+on what a guest may hand the kernel:
+- A module has at most one memory, 32-bit and unshared, with no custom page
+  size and not imported; its maximum is set to 512 MiB. At most one table,
+  not imported, 32-bit and with no initializer, at most 1M entries.
+  Modules outside these rules are refused.
+- At most 1024 iovecs per read or write (`IOV_MAX`) and 4096 poll
+  subscriptions, otherwise EINVAL.
+- Symlinks with absolute targets cannot be made (EPERM, as cap-std).
+- A hard link needs both directories writable, as wasmtime's `link_at`.
+- A package named after a built-in app (one listed in `etc/apps/` of the
+  rootfs) is refused by `installPackage`.
+
+Build handshake: `scripts/web build` writes `web/kernel/build.js`
+(`export const BUILD`, a hash of the kernel and display files). The kernel
+sends its BUILD in each guest's start message; a guest worker loaded from a
+newer deploy answers `{t: "stale"}` and stops, and the kernel posts
+`{event: "fatal", message: "wlinux was updated. Reload to use the new version."}`.
+
 ## Root filesystem on the web
 
 `scripts/web build` lays out `web/rootfs/` like the APK's assets

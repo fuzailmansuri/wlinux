@@ -72,6 +72,18 @@ function build() {
   } else {
     console.warn("web: web/display/Cargo.toml not found; display.wasm not built");
   }
+
+  // web/kernel/build.js: the kernel sends its BUILD to every guest worker, which checks it
+  // against its own, so a page left open across a deploy (old kernel, fresh guest.js) stops.
+  const kernel = path.join(WEB, "kernel");
+  const sources = fs.readdirSync(kernel).filter((f) => f.endsWith(".js") && f !== "build.js").sort().map((f) => path.join(kernel, f));
+  const hash = createHash("sha256");
+  for (const f of [...sources, path.join(WEB, "display/display.js"), path.join(WEB, "display/display.wasm")]) {
+    if (fs.existsSync(f)) hash.update(fs.readFileSync(f));
+  }
+  const id = hash.digest("hex").slice(0, 12);
+  fs.writeFileSync(path.join(kernel, "build.js"), `export const BUILD = "${id}";\n`);
+  console.log(`web: kernel build ${id}`);
 }
 
 function copy(from, to) {

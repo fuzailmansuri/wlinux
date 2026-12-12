@@ -403,10 +403,14 @@ export const wasiOps = {
   path_link(k, p, [ofd, oflags, opath, nfd, npath]) {
     const od = dirOf(p, ofd);
     const nd = dirOf(p, nfd);
+    // As wasmtime: both directories writable, so a read-only file (/bin,
+    // /etc) never gets a second, writable name.
+    writable(od);
     writable(nd);
     const src = k.vfs.walkAt(od.node, opath, !!(oflags & LOOKUP_FOLLOW));
     if (!src.node) return E.NOENT;
     if (src.node.type === 'dir') return E.PERM;
+    checkRw(src.path);
     const dst = k.vfs.walkAt(nd.node, npath, false);
     if (dst.node || dst.name === null) return E.EXIST;
     checkRw(dst.path);
@@ -501,6 +505,9 @@ export const wasiOps = {
     const d = dirOf(p, fd);
     writable(d);
     if (target.includes('\0')) return E.INVAL;
+    // As wasmtime: no absolute targets, which the kernel's own lookups
+    // (spawn, the file manager) would follow from "/".
+    if (target.startsWith('/')) return E.PERM;
     const w = k.vfs.walkAt(d.node, path, false);
     if (w.node || w.name === null) return E.EXIST;
     checkRw(w.path);

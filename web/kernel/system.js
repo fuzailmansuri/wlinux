@@ -9,7 +9,7 @@ import { isUnder, normalize } from './paths.js';
 import { Store } from './persist.js';
 import { Kernel } from './proc.js';
 import { Tty } from './tty.js';
-import { Node, Vfs } from './vfs.js';
+import { MAX_FILE, Node, Vfs } from './vfs.js';
 
 const HOME = '/home/user';
 /** abi/lnx_proc.h: a WASI process has no handlers, so the UI's kill is final. */
@@ -51,6 +51,7 @@ export class System {
       vfs: this.vfs,
       display: null,
       newWorker: o.newWorker ?? ((name) => new Worker(new URL('./guest.js', import.meta.url), { type: 'module', name })),
+      onStale: () => this.#die('wlinux was updated. Reload to use the new version.'),
     });
     /** @type {Map<number, Tty>} terminal window id → its tty */
     this.ttys = new Map();
@@ -120,7 +121,7 @@ export class System {
           try {
             r = v.apply(t, a);
           } catch (e) {
-            if (e instanceof WebAssembly.RuntimeError) this.#die(e);
+            if (e instanceof WebAssembly.RuntimeError) this.#die(`the display server crashed: ${e.message}`);
             throw e;
           }
           if (!take) this.drain();
@@ -130,12 +131,12 @@ export class System {
     });
   }
 
-  /** The display trapped: tell the main thread and stop (no retry, no reload). */
-  #die(e) {
+  /** The display trapped, or the page outlived a deploy: tell the main thread and stop (no retry). */
+  #die(message) {
     if (this.fatal) return;
-    this.fatal = new Error(`the display server crashed: ${e.message}`);
+    this.fatal = new Error(message);
     clearTimeout(this.renderTimer);
-    this.post({ event: 'fatal', message: this.fatal.message });
+    this.post({ event: 'fatal', message });
   }
 
   /** web/rootfs/index.json: [{path, size, sha256}] (scripts/web). */
@@ -145,6 +146,8 @@ export class System {
     await Promise.all(list.map(async (f) => {
       const rel = String(f.path).replace(/^\/+/, '');
       if (rel.split('/').some((c) => c === '..' || c === '.' || c === '')) throw new Error(`rootfs: bad path ${f.path}`);
+      const app = /^etc\/apps\/([^/]+)\.toml$/.exec(rel);
+      if (app) this.kernel.builtins.add(app[1]);
       const url = new URL(rel.split('/').map(encodeURIComponent).join('/'), this.rootfsUrl);
       const bytes = new Uint8Array(await (await fetchOk(url)).arrayBuffer());
       if (f.sha256) {
@@ -159,11 +162,15 @@ export class System {
     const files = await store.files();
     files.sort((a, b) => (a.path < b.path ? -1 : 1));
     for (const r of files) {
-      if (!isUnder(r.path, HOME) || r.path === HOME || normalize(r.path) !== r.path) continue;
+      // Only what a guest could have made under /home/user: a tampered record is skipped.
+      if (typeof r.path !== 'string' || !isUnder(r.path, HOME) || r.path === HOME || normalize(r.path) !== r.path) continue;
       try {
         if (r.type === 'dir') this.vfs.mkdirp(r.path);
-        else if (r.type === 'file') this.vfs.writeFile(r.path, r.data, /^\d{1,25}$/.test(r.mtime) ? BigInt(r.mtime) : undefined);
-        else if (r.type === 'symlink') this.vfs.symlink(r.path, r.target);
+        else if (r.type === 'file' && r.data instanceof Uint8Array && r.data.length <= MAX_FILE) {
+          this.vfs.writeFile(r.path, r.data, /^\d{1,25}$/.test(r.mtime) ? BigInt(r.mtime) : undefined);
+        } else if (r.type === 'symlink' && typeof r.target === 'string' && !r.target.startsWith('/') && !r.target.includes('\0')) {
+          this.vfs.symlink(r.path, r.target);
+        }
       } catch (e) {
         console.warn(`restore ${r.path}: ${MESSAGES[e] ?? e}`);
       }
