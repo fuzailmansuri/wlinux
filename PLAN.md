@@ -182,6 +182,16 @@ the checks → fixes or returns findings → head integrates.
    lnx_* service, guest workers), W2 display server built for wasm + `display.js`,
    W3 web shell UI, PWA, service worker, `scripts/web`, Playwright tests; then
    R1/R2 review. Hosting the PWA is outward-facing, so the user chooses where.
+   To check on the user's iPhone (headless Chromium cannot):
+   - Isolation from the service worker alone on a host that sends no headers, including
+     the guest workers that the kernel worker starts.
+   - The soft keyboard opens from the keyboard button and when a terminal is touched,
+     and each character arrives once (keydown preventDefault really stops the insert).
+   - The package picker lets a `.wasm` be chosen.
+   - File download in standalone mode (if it opens a preview, use `navigator.share`).
+   - Files survive the app being swiped away right after a write.
+   Deferred from the phase-4 reviews: the network-first fetch has no timeout on a
+   barely-working connection; cache entries of files removed by a later deploy stay.
 
 ## Risks
 
