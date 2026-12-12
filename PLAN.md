@@ -192,6 +192,16 @@ the checks → fixes or returns findings → head integrates.
    - Files survive the app being swiped away right after a write.
    Deferred from the phase-4 reviews: the network-first fetch has no timeout on a
    barely-working connection; cache entries of files removed by a later deploy stay.
+5. **More apps (user's choice, 2026-12-12):** `edit` (nano-style terminal editor,
+   also as `nano`), Notes and Calculator window apps, and the LNX_WIN_TEXT_INPUT
+   window flag so the soft keyboard opens for Notes. Both platforms.
+6. **Network and SSH, APK only (user's choice, 2026-12-12):** a new `net` grant the
+   user approves per app at install (child ≤ parent, like the others), a host ABI
+   `lnx_net` in crates/core (TCP connect with host-side DNS, send/recv, and a poll
+   that also covers the tty), Android INTERNET permission, and an `ssh` command
+   (known_hosts trust on first use, password and ed25519 key auth, `ssh-keygen`).
+   The web version stays offline: browsers cannot open TCP, and a relay was declined.
+   An app catalog (`pkg install`) comes later, once hosting is chosen.
 
 ## Risks
 
