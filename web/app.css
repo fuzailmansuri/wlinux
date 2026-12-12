@@ -405,6 +405,9 @@ input[type="text"].invalid { border-color: var(--danger); }
   resize: none;
   caret-color: transparent;
   pointer-events: none;
+  /* body is user-select: none, which WebKit inherits; iOS may then refuse to edit the sink. */
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .overlay {

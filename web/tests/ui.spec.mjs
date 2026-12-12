@@ -108,6 +108,44 @@ test("display: surface size, frames, keyboard, text, touch and extra keys", asyn
   expect((await opLog(page, "focusWindow")).at(-1).args).toEqual({ id: 1 });
 });
 
+test("display: soft-keyboard chords, pasted line ends, repaint when shown again", async ({ page }) => {
+  await page.locator('#home .pinned [data-tile="@terminal"]').click();
+  const sink = page.locator(".text-sink");
+  await expect(sink).toBeFocused();
+
+  // iOS soft keyboards leave KeyboardEvent.code empty: sticky Ctrl + "c" is a whole Ctrl+C press.
+  await page.getByRole("button", { name: "Ctrl, applies to the next key" }).click();
+  await sink.evaluate((el) => {
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "", bubbles: true, cancelable: true }));
+    el.dispatchEvent(new KeyboardEvent("keyup", { key: "c", code: "", bubbles: true, cancelable: true }));
+  });
+  const keys = async () => (await opLog(page, "key")).map((e) => `${e.args.code}/${e.args.down ? "down" : "up"}/${e.args.mods}`);
+  await expect.poll(keys).toEqual(["KeyC/down/2", "KeyC/up/2"]);
+  expect(await opLog(page, "text")).toEqual([]);
+
+  // Pasted CRLF text: one Enter per line break, no stray CR.
+  await sink.evaluate((el) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "a\r\nb");
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await expect.poll(async () => (await opLog(page, "text")).map((e) => e.args.text)).toEqual(["a", "b"]);
+  expect((await keys()).slice(2)).toEqual(["Enter/down/0", "Enter/up/0"]);
+
+  // A canvas whose contents the browser dropped while hidden is painted again from the last frame.
+  const canvas = page.locator("#display canvas");
+  const pixel = () => canvas.evaluate((c) => [...c.getContext("2d").getImageData(5, 5, 1, 1).data].join());
+  await expect.poll(pixel).toBe("23,95,58,255");
+  const cleared = await canvas.evaluate((c) => {
+    const ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    return [...ctx.getImageData(5, 5, 1, 1).data].join();
+  });
+  expect(cleared).toBe("0,0,0,0");
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(await pixel()).toBe("23,95,58,255");
+});
+
 test("display: phone mode goes home when the last window closes", async ({ page }) => {
   await page.getByRole("button", { name: "All apps" }).click();
   await page.locator('[data-tile="brookbend"]').click();
@@ -184,6 +222,38 @@ test("sideload: permission review, reduced grants, install and uninstall", async
   await settings.getByRole("button", { name: /Install a package/ }).click();
   await (await chooser2).setFiles({ name: "notes.wasm", mimeType: "application/wasm", buffer: Buffer.from("hello") });
   await expect(screen.getByRole("status")).toHaveText("This is not a WebAssembly module.");
+});
+
+test("sideload: built-in names are refused; replacing and commands are shown", async ({ page }) => {
+  await page.locator('#home .pinned [data-tile="@settings"]').click();
+  const settings = page.locator("#settings");
+  const screen = page.locator("#sideload");
+  const sideload = async (manifest) => {
+    if (manifest) await fake(page, "__nextManifest", { manifest });
+    const chooser = page.waitForEvent("filechooser");
+    await settings.getByRole("button", { name: /Install a package/ }).click();
+    await (await chooser).setFiles({ name: "pkg.wasm", mimeType: "application/wasm", buffer: Buffer.from(EMPTY_MODULE) });
+    await expect(screen).toHaveClass(/active/);
+  };
+  const back = () => screen.getByRole("button", { name: /Done|Cancel/ }).click();
+
+  // A package named like the built-in shell would replace it, and could then not be uninstalled.
+  const sh = { name: "sh", title: "Shell", version: "9.9", kind: "cli", commands: ["sh"], launcher: false, grants: { fs: [], gfx: false, proc: false, system: false } };
+  await sideload(sh);
+  await expect(screen.getByRole("status")).toHaveText("Not installed: sh is the name of a built-in app.");
+  await expect(screen.getByRole("button", { name: "Install" })).toHaveCount(0);
+  expect(await opLog(page, "installPackage")).toEqual([]);
+  await back();
+
+  // The commands it adds are listed; a second install says what it replaces.
+  await sideload();
+  await expect(screen).toContainText("Terminal commands it adds: demo");
+  await expect(screen).not.toContainText("It replaces");
+  await screen.getByRole("button", { name: "Install" }).click();
+  await expect(screen.getByRole("status")).toHaveText("Demo is installed. Find it in All apps.");
+  await back();
+  await sideload();
+  await expect(screen).toContainText("It replaces the installed Demo 0.1.0.");
 });
 
 test("files: new folder, upload, view, rename, download, delete", async ({ page }) => {

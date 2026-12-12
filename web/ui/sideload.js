@@ -43,6 +43,9 @@ async function enter(file) {
   if (gen !== generation) return;
   if (answer?.error) return done(false, answer.error);
   if (!answer?.manifest) return done(false, "The package has no manifest the kernel could read.");
+  // Same name = the kernel replaces that app's program. A built-in (sh, coreutils...) replaced
+  // that way would keep its built-in label, so Settings would offer no Uninstall for it.
+  if (app.bundled.has(answer.manifest.name)) return done(false, `Not installed: ${answer.manifest.name} is the name of a built-in app.`);
   review(answer.manifest, async (manifest) => {
     frame(h("div", { class: "muted" }, "Installing…"));
     let result;
@@ -65,6 +68,8 @@ function review(manifest, onInstall) {
   const fs = (g.fs ?? []).map((f) => ({ path: f.path, rw: f.mode === "rw", on: true, write: f.mode === "rw" }));
   const flags = { gfx: !!g.gfx, proc: !!g.proc, system: !!g.system };
   const asksNothing = !fs.length && !flags.gfx && !flags.proc && !flags.system;
+  const installed = app.apps.find((a) => a.name === manifest.name);
+  const commands = Array.isArray(manifest.commands) ? manifest.commands : [];
 
   const grantRow = (name, subtitle, on, onChange) => {
     const sub = h("div", { class: "muted small" }, typeof subtitle === "function" ? subtitle() : subtitle);
@@ -104,6 +109,8 @@ function review(manifest, onInstall) {
   frame(
     h("h2", {}, title(manifest)),
     h("div", { class: "muted" }, [manifest.name, manifest.version, manifest.kind].filter(Boolean).join(" · ")),
+    installed && h("div", { class: "danger-text" }, `It replaces the installed ${title(installed)}${installed.version ? ` ${installed.version}` : ""}.`),
+    commands.length > 0 && h("div", {}, `Terminal commands it adds: ${commands.join(", ")}`),
     h("div", {}, asksNothing ? "It asks for no permissions." : "It asks for these permissions. Turn off any you do not want to give:"),
     fsRows,
     flags.gfx && grantRow("Windows", "Open windows on the display", true, (on) => (flags.gfx = on)),

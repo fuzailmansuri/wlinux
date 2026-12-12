@@ -22,7 +22,8 @@ export function mount() {
 
 function render() {
   if (page === "licences") return renderLicences();
-  const picker = h("input", { type: "file", accept: ".wasm,application/wasm", hidden: true });
+  // No `accept`: iOS knows no type for .wasm and may grey such files out. The kernel checks the package.
+  const picker = h("input", { type: "file", hidden: true });
   picker.addEventListener("change", () => picker.files[0] && show("sideload", picker.files[0]));
   root.replaceChildren(
     topBar("Settings", () => show("home")),

@@ -129,7 +129,7 @@ function serve(port = 8080) {
     }
     res.writeHead(200, headers);
     if (req.method === "HEAD") res.end();
-    else fs.createReadStream(file).pipe(res);
+    else fs.createReadStream(file).on("error", () => res.destroy()).pipe(res); // an unreadable file must not end the server
   });
   // Loopback only: a service worker (and so cross-origin isolation) needs localhost or https anyway.
   server.listen(port, "127.0.0.1", () => console.log(`web: serving ${WEB} at http://127.0.0.1:${port}/${bare ? " (no COOP/COEP headers)" : ""}`));

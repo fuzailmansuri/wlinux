@@ -8,6 +8,8 @@ const SHIFT = 1, CTRL = 2, ALT = 4, META = 8; // LNX_MOD_*
 
 let root, surface, canvas, ctx, sink, overlay = null;
 let ctrlLatch, altLatch;
+/** The last frame drawn: repainted when the page is shown again. */
+let lastFrame = null;
 /** The surface size last sent to the kernel, in device pixels. */
 export const surfaceSize = { width: 0, height: 0, dpi: 160 };
 /** Whether a window was seen since the screen opened: until then an empty
@@ -41,6 +43,12 @@ export function mount() {
   app.screens.display = { el: root, enter, leave };
 
   new ResizeObserver(resized).observe(surface);
+  // iOS may drop a hidden page's canvas contents, and the kernel sends frames only on change.
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && lastFrame && canvas.width === lastFrame.width && canvas.height === lastFrame.height) {
+      ctx.putImageData(lastFrame, 0, 0);
+    }
+  });
   canvasInput();
   keyboardInput();
 }
@@ -74,7 +82,8 @@ export function frame({ width, height, pixels }) {
       canvas.width = width;
       canvas.height = height;
     }
-    ctx.putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+    lastFrame = new ImageData(new Uint8ClampedArray(pixels), width, height);
+    ctx.putImageData(lastFrame, 0, 0);
   } finally {
     app.kernel.post({ op: "frameDone" });
   }
@@ -245,6 +254,8 @@ function onKeyDown(e) {
   if ((mods & META && !(mods & CTRL)) || (e.ctrlKey && e.shiftKey && e.code === "KeyV")) return;
   const code = e.code || (NAMED.has(e.key) ? e.key : printable && mods & (CTRL | ALT) ? codeFor(e.key.toLowerCase()) : "");
   if (code) send("key", { code, down: true, mods });
+  // A soft keyboard's chord (empty code) has no keyup onKeyUp could map: release it now.
+  if (code && !e.code && !NAMED.has(e.key)) send("key", { code, down: false, mods });
   // The key/text rule (crates/api InputEvent): printable without Ctrl/Alt is text too.
   if (printable && !(mods & (CTRL | ALT))) send("text", { text: e.key });
   e.preventDefault();
@@ -281,7 +292,8 @@ function keyboardInput() {
   window.addEventListener("paste", (e) => {
     if (!ours(e)) return;
     e.preventDefault();
-    typeText(e.clipboardData?.getData("text/plain") ?? "");
+    // CRLF (Windows) or CR (old Mac) line ends: one Enter per line, not Enter plus a stray CR.
+    typeText((e.clipboardData?.getData("text/plain") ?? "").replace(/\r\n?/g, "\n"));
   });
   sink.addEventListener("input", (e) => {
     if (!e.isComposing) flushSink();

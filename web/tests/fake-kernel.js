@@ -2,7 +2,8 @@
 // protocol (docs/WEB.md) from memory, so the shell UI can be tested on its own.
 // The UI tests route kernel/kernel.js to this file. Extra ops: "__log" returns
 // every op received (frameDone excluded); "__shell {name}" pushes a shell event;
-// "__fatal {message}" pushes a fatal event.
+// "__fatal {message}" pushes a fatal event; "__nextManifest {manifest}" is what the
+// next inspectPackage of a module answers.
 
 const manifest = (name, title, kind, launcher, grants) => ({
   name, title, version: "0.1.0", kind, commands: [name], icon: `${name}.png`, launcher,
@@ -26,6 +27,7 @@ let nextPid = 100;
 let lastTouch = null;
 let dirty = false;
 let inFlight = false;
+let nextManifest = null;
 /** path -> {dir: true} | {bytes: Uint8Array, mtime} */
 const files = new Map([["/home/user", { dir: true }]]);
 
@@ -90,6 +92,11 @@ const ops = {
   inspectPackage: (a) => {
     const b = new Uint8Array(a.bytes);
     if (b[0] !== 0 || b[1] !== 0x61 || b[2] !== 0x73 || b[3] !== 0x6d) return { error: "This is not a WebAssembly module." };
+    if (nextManifest) {
+      const m = nextManifest;
+      nextManifest = null;
+      return { manifest: m };
+    }
     return { manifest: manifest("demo", "Demo", "gui", true, { fs: [{ path: "/home/user", mode: "rw" }], gfx: true, proc: true }) };
   },
   installPackage: (a) => {
@@ -136,6 +143,7 @@ const ops = {
   __log: () => log,
   __shell: (a) => shell(a.name),
   __fatal: (a) => postMessage({ event: "fatal", message: a.message }),
+  __nextManifest: (a) => void (nextManifest = a.manifest),
 };
 
 /** A frame: background, the focused window as a coloured area, a square at the last touch. */

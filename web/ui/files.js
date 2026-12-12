@@ -6,6 +6,11 @@ import { app, call, HOME_DIR, show } from "./app.js";
 
 const IMAGE_TYPES = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", bmp: "image/bmp" };
 const MAX_TEXT_BYTES = 512 * 1024;
+/** All of /home/user lives in the kernel worker's memory (and IndexedDB): an iPhone
+ *  page is killed long before the VFS's 1 GiB file limit. */
+const MAX_UPLOAD_BYTES = 128 * 1024 * 1024;
+/** The viewer reads a file whole. */
+const MAX_VIEW_BYTES = 32 * 1024 * 1024;
 
 let root;
 let dir = HOME_DIR;
@@ -80,12 +85,18 @@ function render() {
     const files = [...upload.files];
     if (files.length) io("Could not upload every file", async () => {
       const taken = new Set(entries.map((e) => e.name));
+      const tooBig = [];
       for (const f of files) {
+        if (f.size > MAX_UPLOAD_BYTES) {
+          tooBig.push(f.name);
+          continue;
+        }
         const name = freeName(taken, f.name.replace(/[/\0]/g, "_") || "uploaded");
         taken.add(name);
         const bytes = await f.arrayBuffer();
         await call("fsWrite", { path: join(name), bytes }, [bytes]);
       }
+      if (tooBig.length) throw new Error(`larger than 128 MiB: ${tooBig.join(", ")}`);
     });
   });
   const titleText = dir === HOME_DIR ? "Home" : `~${dir.slice(HOME_DIR.length)}`;
@@ -153,6 +164,7 @@ async function view(e) {
   root.replaceChildren(topBar(e.name, back), h("div", { class: "empty" }, "Opening…"));
   let content;
   try {
+    if (e.size > MAX_VIEW_BYTES) throw new Error("too large to view");
     const bytes = new Uint8Array(await call("fsRead", { path: join(e.name) }));
     const ext = e.name.includes(".") ? e.name.split(".").pop().toLowerCase() : "";
     if (IMAGE_TYPES[ext]) {

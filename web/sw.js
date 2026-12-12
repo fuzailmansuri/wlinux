@@ -22,7 +22,10 @@ async function respond(e, req) {
   const cache = await caches.open(CACHE);
   let res;
   try {
-    res = await fetch(req);
+    // Revalidate (cheap 304s), never take the HTTP cache's word: hosts like GitHub Pages say
+    // max-age=600, and a fresh rootfs/index.json beside a stale module fails the kernel's
+    // sha256 check. A navigation cannot be re-made with options (and needs its manual redirects).
+    res = await fetch(req.mode === "navigate" ? req : new Request(req, { cache: "no-cache" }));
     if (res.status === 200) {
       const copy = res.clone();
       // Rewriting unchanged multi-megabyte modules on every start would only wear the disk.
