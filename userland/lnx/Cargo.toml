@@ -2,6 +2,6 @@
 name = "lnx"
 version.workspace = true
 edition.workspace = true
-description = "Guest SDK for wlinux: lnx_proc, lnx_tty, lnx_gfx imports and a software drawing helper"
+description = "Guest SDK for wlinux: lnx_proc, lnx_tty, lnx_gfx, lnx_net imports and a software drawing helper"
 
 [dependencies]

@@ -19,6 +19,8 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const WEB = path.join(ROOT, "web");
 const BUILD = path.join(ROOT, "scripts/build");
+// These need lnx_net (TCP), which no browser can provide.
+const ANDROID_ONLY = ["ssh"];
 
 function run(cmd, args, cwd, env = process.env) {
   const r = spawnSync(cmd, args, { cwd, stdio: "inherit", env });
@@ -35,7 +37,8 @@ function build() {
   fs.rmSync(rootfs, { recursive: true, force: true });
   fs.mkdirSync(rootfs, { recursive: true });
   fs.cpSync(path.join(userland, "rootfs"), rootfs, { recursive: true });
-  const apps = fs.readdirSync(userland).filter((d) => fs.existsSync(path.join(userland, d, "app.toml"))).sort();
+  const apps = fs.readdirSync(userland)
+    .filter((d) => fs.existsSync(path.join(userland, d, "app.toml")) && !ANDROID_ONLY.includes(d)).sort();
   let packed = 0;
   for (const name of apps) {
     const wasm = path.join(wasmDir, `${name}.wasm`);

@@ -61,6 +61,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.runtime.Machine
 import org.wlinux.app.runtime.WlinuxService
 import org.wlinux.app.ui.theme.Wl
 import org.wlinux.app.ui.theme.WlinuxTheme
@@ -117,6 +118,8 @@ class DisplayActivity : ComponentActivity() {
 
     override fun onStop() {
         listenerGeneration.incrementAndGet()
+        // Android may end the app while it is not visible: keep Linux's files safe.
+        if (Machine.supported(this)) thread { Native.syncLinux() }
         super.onStop()
     }
 
@@ -141,7 +144,8 @@ class DisplayActivity : ComponentActivity() {
             // Opened from home before the core finished starting (the Terminal tile is always there).
             val ready = runBlocking { WlinuxService.state.first { it != WlinuxService.State.Starting } }
             val result = if (ready != WlinuxService.State.Ready) -1 else when {
-                terminal -> Native.openTerminal()
+                // Phones that cannot run Linux have the small shell of the .wasm apps.
+                terminal -> if (Machine.supported(this)) Machine.open(applicationContext) else Native.openTerminal()
                 app != null -> Native.launch(app)
                 else -> { Native.focusWindow(window); 0 }
             }

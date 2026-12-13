@@ -1,0 +1,14 @@
+name = "ssh"
+title = "SSH"
+version = "0.1.0"
+kind = "cli"
+commands = ["ssh", "ssh-keygen"]
+launcher = false
+
+[grants]
+# Keys and known_hosts in /home/user/.ssh.
+fs = [{ path = "/home/user", mode = "rw" }]
+gfx = false
+proc = false
+system = false
+net = true

@@ -1,0 +1,123 @@
+#!/usr/bin/env -S python3 -I
+"""The Linux machine's files (crates/machine), in target/machine/:
+
+  alpine.erofs   Alpine Linux, the read-only system disk
+  boot.wasm      what the kernel starts with (initramfs, command line, empty disk)
+  kernel.wasm    the Linux kernel, prepared for task switching
+
+  WASM_OPT=/path/to/wasm-opt scripts/kernel
+
+Both come from a pinned unkernel release and are checked against the hashes
+below. They are separate programs under their own licences (the kernel:
+GPL-2.0) and are never committed to this repository.
+
+wasm-opt is part of Binaryen (Apache-2.0), only used here, at build time:
+https://github.com/WebAssembly/binaryen/releases (tested: version_134.a).
+"""
+import gzip
+import hashlib
+import os
+import pathlib
+import subprocess
+import sys
+import urllib.request
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+OUT = ROOT / "target/machine"
+RELEASE = "https://github.com/pithings/unkernel/releases/download/v0.3.0-261211-8c60aa6/"
+FILES = {
+    "alpine.erofs": "562fe5903b78ff621cb06ba89c16a07a62eb951fbbad3a2873975a09541c28bc",
+    "unkernel-up.wasm.gz": "5013712ef17298b0c014631d4272654e7f12d16e84421253a2216bd56fab307a",
+}
+STACKS_PAGES = 16  # 1 MiB: the saved stack of one task has to fit
+
+
+def fetch(name, sha256):
+    path = OUT / name
+    if not path.exists():
+        print(f"downloading {name}")
+        with urllib.request.urlopen(RELEASE + name, timeout=60) as r:
+            data = r.read()
+    else:
+        data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        sys.exit(f"{name}: wrong sha256; delete {path} if it is there, and try again")
+    path.write_bytes(data)
+    return data
+
+
+def leb(n):
+    out = bytearray()
+    while n > 127:
+        out.append(n & 127 | 128)
+        n >>= 7
+    return bytes(out + bytes([n]))
+
+
+def read_leb(b, at):
+    n = shift = 0
+    while True:
+        n |= (b[at] & 127) << shift
+        shift, at = shift + 7, at + 1
+        if not b[at - 1] & 128:
+            return n, at
+
+
+def add_stacks(b):
+    """Adds a second memory, exported as "stacks", for the stacks of sleeping
+    tasks. Linux's code only addresses its first one, so it cannot reach them."""
+    MEMORY, EXPORT = 5, 7
+    out, at, added = bytearray(b[:8]), 8, False
+    while at < len(b):
+        section = b[at]
+        size, start = read_leb(b, at + 1)
+        body, at = b[start:start + size], start + size
+        if section == MEMORY:
+            sys.exit("the kernel already defines a memory")
+        if section > MEMORY and not added:
+            memory = bytes([1, 1]) + leb(STACKS_PAGES) * 2
+            out += bytes([MEMORY]) + leb(len(memory)) + memory
+            added = True
+        if section == EXPORT:
+            count, rest = read_leb(body, 0)
+            body = leb(count + 1) + body[rest:] + leb(6) + b"stacks" + bytes([2, 1])
+        out += bytes([section]) + leb(len(body)) + body
+    return out
+
+
+def boot_files(b):
+    """The sections with the kernel's data, without its code: a small module."""
+    out, at = bytearray(b[:8]), 8
+    while at < len(b):
+        size, start = read_leb(b, at + 1)
+        section, at = b[at:start + size], start + size
+        if section[0] == 0 and b"unkernel." in section[:24]:
+            out += section
+    return out
+
+
+def main():
+    wasm_opt = os.environ.get("WASM_OPT")
+    if not wasm_opt:
+        sys.exit(__doc__)
+    OUT.mkdir(parents=True, exist_ok=True)
+    fetch("alpine.erofs", FILES["alpine.erofs"])
+    kernel = gzip.decompress(fetch("unkernel-up.wasm.gz", FILES["unkernel-up.wasm.gz"]))
+    (OUT / "boot.wasm").write_bytes(boot_files(kernel))
+    (OUT / "stacks.wasm").write_bytes(add_stacks(kernel))
+    # kw_run, the CPU emulator's loop, never sleeps; Asyncify only cannot tell,
+    # and would make it about 20% slower.
+    subprocess.run(
+        [ROOT / "scripts/build", wasm_opt, OUT / "stacks.wasm", "-o", OUT / "kernel.wasm",
+         "--enable-multimemory", "--asyncify",
+         "--pass-arg=asyncify-imports@unkernel.wasm_switch_to",
+         "--pass-arg=asyncify-memory@stacks",
+         "--pass-arg=asyncify-removelist@kw_run",
+         "-O2", "-g"],
+        check=True, env={**os.environ, "BINARYEN_CORES": "2"})
+    (OUT / "stacks.wasm").unlink()
+    (OUT / "kernel.cwasm").unlink(missing_ok=True)  # compiled from an older one
+    print(f"ready: {OUT}")
+
+
+main()

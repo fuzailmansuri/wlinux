@@ -36,7 +36,8 @@ main thread (W3)          kernel worker (W1)                    guest workers (W
 - Kill: flag in the channel, checked at every syscall; a guest that makes no
   syscalls for 1 s after a kill is ended with `worker.terminate()`.
 - Guest semantics are those of wlx-core (docs/ARCHITECTURE.md "Runtime"):
-  same grant rules 1–4, preopens, PWD, cooked/raw tty, ^C to the foreground
+  same grant rules 1–4 (there is no `lnx_net` and the `net` grant is ignored:
+  `ssh` is left out of the rootfs, and a package that needs it is refused), preopens, PWD, cooked/raw tty, ^C to the foreground
   tree, exit status 128+sig, the same limits where practical.
 
 ## Files and owners

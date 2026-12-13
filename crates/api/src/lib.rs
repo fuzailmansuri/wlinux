@@ -14,21 +14,26 @@ use std::time::Duration;
 pub type Pid = i32;
 pub type WindowId = u32;
 
-/// WASI preview1 errno values (see abi/lnx_proc.h).
+/// WASI preview1 errno values (see abi/lnx_proc.h and abi/lnx_net.h).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum Errno {
     Again = 6,
     Badf = 8,
     Child = 12,
+    Connrefused = 14,
+    Connreset = 15,
     Fault = 21,
+    Hostunreach = 23,
     Inval = 28,
     Io = 29,
+    Netunreach = 40,
     Noent = 44,
     Noexec = 45,
     Notty = 59,
     Perm = 63,
     Pipe = 64,
+    Timedout = 73,
     Notcapable = 76,
 }
 

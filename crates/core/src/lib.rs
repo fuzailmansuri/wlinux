@@ -6,6 +6,7 @@ mod abi;
 mod fs;
 mod kernel;
 mod manifest;
+mod net;
 mod pipe;
 mod proc;
 mod tty;

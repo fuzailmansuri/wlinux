@@ -1,0 +1,24 @@
+[package]
+name = "wlx-machine"
+description = "wlinux Linux machine: runs the unkernel Linux kernel (a wasm module) under wasmtime"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+
+[features]
+# Compile for other processors: examples/precompile.rs.
+# The second only because the app's wasmtime has it (through wasmtime-wasi): the
+# kernel loads only into an engine built the same way.
+cross = ["wasmtime/all-arch", "wasmtime/component-model-async"]
+
+[[example]]
+name = "precompile"
+required-features = ["cross"]
+
+[dependencies]
+wasmtime.workspace = true
+wasmparser = { version = "0.263", default-features = false, features = ["std"] }
+flate2 = "1"
+getrandom = { version = "0.3", features = ["std"] }
+rustix = { version = "1", features = ["event", "net"] }
+smoltcp = { version = "0.14", default-features = false, features = ["std", "auto-icmp-echo-reply", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-tcp-pause-synack", "socket-udp"] }

@@ -63,6 +63,9 @@ android {
     buildFeatures {
         compose = true
     }
+
+    // The Linux machine reads these straight from the APK.
+    androidResources { noCompress += listOf("cwz", "img", "erofs") }
 }
 
 dependencies {
@@ -124,6 +127,9 @@ abstract class UserlandRootfs : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
+    /** Not in the APK for now: Linux has the real one (apk add openssh). */
+    private val leftOut = listOf("ssh")
+
     init {
         outputs.upToDateWhen { false }
     }
@@ -133,7 +139,7 @@ abstract class UserlandRootfs : DefaultTask() {
         val src = userland.get().asFile
         exec.exec {
             workingDir = src
-            commandLine("cargo", "build", "--release")
+            commandLine(listOf("cargo", "build", "--release", "--workspace", "--exclude", "icongen") + leftOut.flatMap { listOf("--exclude", it) })
         }
         // Where cargo put the modules: scripts/build sets an absolute CARGO_TARGET_DIR.
         val target = System.getenv("CARGO_TARGET_DIR")?.let { src.resolve(it) } ?: src.resolve("target")
@@ -143,7 +149,7 @@ abstract class UserlandRootfs : DefaultTask() {
         out.deleteRecursively()
         val root = out.resolve("rootfs")
         src.resolve("rootfs").takeIf { it.isDirectory }?.copyRecursively(root)
-        val apps = src.listFiles().orEmpty().filter { it.resolve("app.toml").isFile }.sortedBy { it.name }
+        val apps = src.listFiles().orEmpty().filter { it.resolve("app.toml").isFile && it.name !in leftOut }.sortedBy { it.name }
         var packed = 0
         for (app in apps) {
             val name = app.name
@@ -163,6 +169,41 @@ abstract class UserlandRootfs : DefaultTask() {
     }
 }
 
+/**
+ * assets/machine, the Linux machine (crates/machine): its boot files, Alpine's system disk, and
+ * the kernel compiled for each 64-bit ABI. scripts/kernel fetches them into target/machine.
+ */
+abstract class LinuxAssets : DefaultTask() {
+    @get:Input abstract val abis: ListProperty<String>
+    @get:Internal abstract val workspace: DirectoryProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @get:Inject abstract val exec: ExecOperations
+
+    init {
+        outputs.upToDateWhen { false }
+    }
+
+    @TaskAction
+    fun assemble() {
+        val machine = workspace.get().asFile.resolve("target/machine")
+        val kernel = machine.resolve("kernel.wasm")
+        if (!kernel.isFile) throw GradleException("The Linux kernel is missing: run scripts/kernel first")
+        val abis64 = abis.get().filter { it != "armeabi-v7a" }
+        exec.exec {
+            workingDir = workspace.get().asFile
+            commandLine(
+                listOf("cargo", "run", "--release", "-p", "wlx-machine", "--features", "cross", "--example", "precompile", "--") +
+                    listOf(kernel.path, machine.path) + abis64
+            )
+        }
+        val out = outputDir.get().asFile
+        out.deleteRecursively()
+        val assets = out.resolve("machine")
+        machine.resolve("boot.wasm").copyTo(assets.resolve("boot.img"))
+        (listOf("alpine.erofs") + abis64.map { "kernel-$it.cwz" }).forEach { machine.resolve(it).copyTo(assets.resolve(it)) }
+    }
+}
+
 androidComponents {
     onVariants { variant ->
         val release = variant.buildType == "release"
@@ -179,9 +220,14 @@ androidComponents {
         val rootfs = tasks.register<UserlandRootfs>("rootfs$suffix") {
             userland.set(repoRoot.resolve("userland"))
             // The font's BSD-2 licence must ship in binaries; then the other notices.
-            licenses.from(repoRoot.resolve("crates/display/src/font/LICENSE-spleen"), file("third-party-notices.txt"))
+            licenses.from(repoRoot.resolve("crates/display/src/font/LICENSE-spleen"), file("third-party-notices.txt"), file("gpl-2.0.txt"))
+        }
+        val linux = tasks.register<LinuxAssets>("linux$suffix") {
+            abis.set(variantAbis)
+            workspace.set(repoRoot)
         }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(ndk, CargoNdk::outputDir)
         variant.sources.assets?.addGeneratedSourceDirectory(rootfs, UserlandRootfs::outputDir)
+        variant.sources.assets?.addGeneratedSourceDirectory(linux, LinuxAssets::outputDir)
     }
 }

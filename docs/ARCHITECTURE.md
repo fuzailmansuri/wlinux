@@ -7,7 +7,7 @@ between the builders so they can work in parallel. Interfaces here, in
 ## Crates and who calls whom
 
 ```
-userland/*.wasm ──imports──▶ wasi_snapshot_preview1 + lnx_proc + lnx_tty + lnx_gfx
+userland/*.wasm ──imports──▶ wasi_snapshot_preview1 + lnx_proc + lnx_tty + lnx_gfx + lnx_net
                                       │ served by
 crates/core (wlx-core, B1) ───────────┘  Kernel: processes, pipes, ttys, VFS, manifests
    │ calls WindowHost (gfx)        ▲ implements TtyPort, ProcessControl
@@ -57,6 +57,7 @@ fs = [{ path = "/home/user", mode = "rw" }]   # mode: "ro" | "rw"
 gfx = true                  # may create windows (lnx_gfx)
 proc = false                # may spawn processes (lnx_proc.spawn)
 system = false              # bundled system tools only: sees "/" (ro) and all processes
+net = false                 # may open TCP connections (lnx_net); Android only
 ```
 
 `kind = "cli"` apps always have `launcher = false`: they run from a terminal
@@ -70,12 +71,15 @@ Grant rules (enforced in wlx-core, tested by R1):
    downgraded to `ro`. No `..`, symlink or absolute path may escape a preopen.
 2. A child gets its own manifest's grants intersected with its parent's:
    never more than the parent. Processes started by the Android UI use their
-   manifest as is. So `sh` holds `gfx` (it never draws) only so that GUI apps
-   started from a terminal can open windows.
+   manifest as is. So `sh` holds `gfx` and `net` (it never draws or connects)
+   only so that apps started from a terminal can open windows and connections.
 3. A module with no manifest (sideloaded, user chose not to grant anything)
    runs with `fs = [{path="/home/user", mode="rw"}]` and `gfx = true` (it can
-   only draw in its own window), `proc` and `system` false.
-4. There is no network in v1 (WASI p1 has no sockets).
+   only draw in its own window), `proc`, `system` and `net` false.
+4. `net` covers every host: the internet, the local network and the device
+   itself (ssh to a machine at home or to a server on the phone is normal use).
+   So an app with `net` can send away whatever its `fs` grants let it read;
+   the install prompt says so. There is no listening, UDP or raw socket.
 
 Sideloaded packages are single `.wasm` files. An optional custom section
 named `wlinux.manifest` holds the TOML above; the Android UI shows its
@@ -111,8 +115,9 @@ Limits (a guest that hits one gets an errno or a failed allocation, never
 takes the app down): 512 processes in all; per guest one memory of at most
 512 MiB and one table of at most 1M entries; tty input 64 KiB queued, a cooked
 line 4096 bytes; per owner 4096x4096 pixels of presented frames across its
-windows. A granted directory that is a symlink is honoured only if its target
-is granted too (at the smaller of the two modes).
+windows; 32 connects in progress in all, each for at most 2 minutes. A granted
+directory that is a symlink is honoured only if its target is granted too (at
+the smaller of the two modes).
 
 Implementation notes:
 - One `Engine`: Cranelift on arm64/x86_64, Pulley on 32-bit ARM (phase 3);

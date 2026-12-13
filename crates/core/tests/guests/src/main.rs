@@ -77,6 +77,27 @@ unsafe extern "C" {
     fn gfx_info(ret: *mut u32) -> u32;
 }
 
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+struct PollT {
+    kind: u32,
+    id: u32,
+    events: u32,
+    revents: u32,
+}
+
+#[link(wasm_import_module = "lnx_net")]
+unsafe extern "C" {
+    #[link_name = "connect"]
+    fn net_connect(host: *const u8, len: u32, port: u32, timeout_ms: u32, ret: *mut u32) -> u32;
+    #[link_name = "recv"]
+    fn net_recv(h: u32, buf: *mut u8, len: u32, ret_n: *mut u32) -> u32;
+    #[link_name = "send"]
+    fn net_send(h: u32, buf: *const u8, len: u32, ret_n: *mut u32) -> u32;
+    #[link_name = "poll"]
+    fn net_poll(fds: *mut PollT, count: u32, timeout_ms: i32, ret_n: *mut u32) -> u32;
+}
+
 const BAD: usize = 0xFFFF_FFF0;
 
 enum Io {
@@ -466,6 +487,98 @@ fn main() {
                     gfx_poll(-1, ev.as_mut_ptr());
                 }
             }
+        },
+        // net HOST PORT TIMEOUT: sends typed lines, prints what arrives, until
+        // the peer closes.
+        "net" => unsafe {
+            let (host, mut h, mut n) = (arg(2), 0, 0);
+            let port = arg(3).parse().unwrap_or(0);
+            let e = net_connect(host.as_ptr(), host.len() as u32, port, arg(4).parse().unwrap_or(0), &mut h);
+            out(&format!("connect={e}"));
+            if e != 0 {
+                return;
+            }
+            let mut b = [0u8; 256];
+            let again = net_recv(h, b.as_mut_ptr(), 256, &mut n);
+            let mut p = [PollT { kind: 0, id: 0, events: 1, revents: 9 }, PollT { kind: 1, id: h, events: 1, revents: 9 }];
+            // Often enough that a waker or fd left behind by each would show.
+            let mut idle = true;
+            for _ in 0..3000 {
+                idle &= net_poll(p.as_mut_ptr(), 2, 0, &mut n) == 0 && n == 0 && p[0].revents == 0 && p[1].revents == 0;
+            }
+            let timeout = net_poll(p.as_mut_ptr(), 2, 50, &mut n);
+            let mut w = PollT { kind: 1, id: h, events: 2, revents: 0 };
+            let writable = net_poll(&mut w, 1, -1, &mut n);
+            out(&format!("again={again} idle={idle} timeout={timeout} writable={writable}:{n}:{}", w.revents));
+            loop {
+                let e = net_poll(p.as_mut_ptr(), 2, -1, &mut n);
+                if e != 0 {
+                    out(&format!("poll={e}"));
+                    return;
+                }
+                if p[0].revents & 1 != 0 {
+                    let l = read_line().unwrap_or_default();
+                    net_send(h, l.as_ptr(), l.len() as u32, &mut n);
+                }
+                if p[1].revents & 1 != 0 {
+                    let e = net_recv(h, b.as_mut_ptr(), 256, &mut n);
+                    if e != 0 || n == 0 {
+                        out(&format!("end={e}"));
+                        break;
+                    }
+                    out(&format!("sock:{}", String::from_utf8_lossy(&b[..n as usize])));
+                }
+            }
+            // A connection is not a pipe, and closing it ends it.
+            let read = hread(h, &mut b).err().unwrap_or(0);
+            let argv = vec![T.to_string(), "cat".to_string()];
+            let stdio = spawn(T, &argv, "", [Io::Handle(h), Io::Inherit, Io::Inherit]).err().unwrap_or(0);
+            let closed = close(h);
+            let after = net_send(h, b.as_ptr(), 1, &mut n);
+            let poll_after = net_poll(p.as_mut_ptr(), 2, 0, &mut n);
+            out(&format!("read={read} stdio={stdio} close={closed} send={after} poll={poll_after}"));
+        },
+        // netbad PORT: hostile arguments, with a live connection to PORT.
+        "netbad" => unsafe {
+            let (mut h, mut n) = (0, 0);
+            let port: u32 = arg(2).parse().unwrap_or(0);
+            let ok = net_connect(b"127.0.0.1".as_ptr(), 9, port, 5000, &mut h);
+            let badp = BAD as *mut u32;
+            let host = net_connect(BAD as *const u8, 100, port, 1000, &mut n);
+            let ret = net_connect(b"127.0.0.1".as_ptr(), 9, port, 1000, badp);
+            let port0 = net_connect(b"127.0.0.1".as_ptr(), 9, 0, 1000, &mut n);
+            let port_big = net_connect(b"127.0.0.1".as_ptr(), 9, 65536 + port, 1000, &mut n);
+            let forever = net_connect(b"127.0.0.1".as_ptr(), 9, port, u32::MAX, &mut n);
+            let empty = net_connect(b"".as_ptr(), 0, port, 1000, &mut n);
+            let recv = net_recv(h, BAD as *mut u8, 100, &mut n);
+            let send = net_send(h, BAD as *const u8, 100, &mut n);
+            let mut p = [PollT { kind: 1, id: h, events: 1, revents: 0 }; 65];
+            let many = net_poll(p.as_mut_ptr(), 65, 0, &mut n);
+            let none = net_poll(p.as_mut_ptr(), 0, 0, &mut n);
+            let ptr = net_poll(BAD as *mut PollT, 2, 0, &mut n);
+            p[0].id = 999;
+            let id = net_poll(p.as_mut_ptr(), 1, 0, &mut n);
+            p[0] = PollT { kind: 0, id: 3, events: 1, revents: 0 };
+            let fd = net_poll(p.as_mut_ptr(), 1, 0, &mut n);
+            p[0] = PollT { kind: 2, id: 0, events: 1, revents: 0 };
+            let kind = net_poll(p.as_mut_ptr(), 1, 0, &mut n);
+            p[0] = PollT { kind: 0, id: 0, events: 8, revents: 0 };
+            let events = net_poll(p.as_mut_ptr(), 1, 0, &mut n);
+            out(&format!(
+                "ok={ok} host={host} ret={ret} port0={port0} port_big={port_big} forever={forever} empty={empty} recv={recv} send={send}"
+            ));
+            out(&format!("many={many} none={none} ptr={ptr} id={id} fd={fd} kind={kind} events={events}"));
+        },
+        // Without the grant every call must fail the same way.
+        "netdenied" => unsafe {
+            let (mut h, mut n) = (0, 0);
+            let connect = net_connect(b"127.0.0.1".as_ptr(), 9, 1, 1000, &mut h);
+            let mut b = [0u8; 4];
+            let recv = net_recv(1, b.as_mut_ptr(), 4, &mut n);
+            let send = net_send(1, b.as_ptr(), 4, &mut n);
+            let mut p = PollT { kind: 0, id: 1, events: 2, revents: 0 };
+            let poll = net_poll(&mut p, 1, 0, &mut n);
+            out(&format!("denied={connect},{recv},{send},{poll}"));
         },
         other => {
             out(&format!("unknown command {other:?}"));

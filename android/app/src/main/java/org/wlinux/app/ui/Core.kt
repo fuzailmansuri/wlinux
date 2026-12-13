@@ -16,18 +16,20 @@ const val LOG_TAG = "wlinux-ui"
 
 data class FsGrant(val path: String, val rw: Boolean)
 
-data class Grants(val fs: List<FsGrant>, val gfx: Boolean, val proc: Boolean, val system: Boolean) {
+data class Grants(val fs: List<FsGrant>, val gfx: Boolean, val proc: Boolean, val system: Boolean, val net: Boolean) {
     fun toJson(): JSONObject = JSONObject()
         .put("fs", JSONArray(fs.map { JSONObject().put("path", it.path).put("mode", if (it.rw) "rw" else "ro") }))
         .put("gfx", gfx)
         .put("proc", proc)
         .put("system", system)
+        .put("net", net)
 
     fun summary(): String = buildList {
         fs.forEach { add("${it.path} (${if (it.rw) "read-write" else "read-only"})") }
         if (gfx) add("windows")
         if (proc) add("start programs")
         if (system) add("system")
+        if (net) add("network")
     }.joinToString(", ").ifEmpty { "no permissions" }
 }
 
@@ -62,7 +64,7 @@ fun parseApp(o: JSONObject): AppInfo {
         kind = o.str("kind").orEmpty(),
         icon = o.str("icon"),
         launcher = o.optBoolean("launcher"), // only launcher = true apps are listed
-        grants = Grants(fs, g.optBoolean("gfx"), g.optBoolean("proc"), g.optBoolean("system")),
+        grants = Grants(fs, g.optBoolean("gfx"), g.optBoolean("proc"), g.optBoolean("system"), g.optBoolean("net")),
         json = o,
     )
 }

@@ -6,6 +6,9 @@
 //! become a default value; only `init` throws (a RuntimeException).
 
 mod keymap;
+// 32-bit phones have only the .wasm apps.
+#[cfg(target_pointer_width = "64")]
+mod linux;
 #[cfg(target_os = "android")]
 mod render;
 mod system;

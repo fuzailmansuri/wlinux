@@ -1,5 +1,5 @@
-//! Host functions: lnx_proc, lnx_tty, lnx_gfx (abi/*.h) and a replacement
-//! for WASI's poll_oneoff that a kill can interrupt.
+//! Host functions: lnx_proc, lnx_tty, lnx_gfx (abi/*.h; lnx_net is in net.rs)
+//! and a replacement for WASI's poll_oneoff that a kill can interrupt.
 //!
 //! Every pointer and length comes from the guest and is hostile: all memory
 //! access goes through `range`, and bad input becomes an errno, never a panic.
@@ -13,11 +13,11 @@ use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
 use std::task::Waker;
 use std::time::{Duration, Instant, SystemTime};
 use wasmtime::{AsContextMut, Caller, Extern, Linker};
-use wasmtime_wasi::HostMonotonicClock;
+use wasmtime_wasi::{HostMonotonicClock, I32Exit};
 use wlx_api::{Errno, Mode};
 
-type Cx<'a> = Caller<'a, ProcCtx>;
-type R<T> = Result<T, Fail>;
+pub(crate) type Cx<'a> = Caller<'a, ProcCtx>;
+pub(crate) type R<T> = Result<T, Fail>;
 
 const PATH_MAX: u32 = 4096;
 const TITLE_MAX: u32 = 1024;
@@ -28,14 +28,14 @@ const POLL_SLICE: Duration = Duration::from_secs(1);
 
 // ------------------------------------------------------------ guest memory
 
-fn mem<'a>(c: &'a mut Cx<'_>) -> Result<(&'a mut [u8], &'a mut ProcCtx), Errno> {
+pub(crate) fn mem<'a>(c: &'a mut Cx<'_>) -> Result<(&'a mut [u8], &'a mut ProcCtx), Errno> {
     match c.get_export("memory") {
         Some(Extern::Memory(m)) => Ok(m.data_and_store_mut(c.as_context_mut())),
         _ => Err(Errno::Fault),
     }
 }
 
-fn range(mem: &[u8], ptr: u32, len: u64) -> Result<Range<usize>, Errno> {
+pub(crate) fn range(mem: &[u8], ptr: u32, len: u64) -> Result<Range<usize>, Errno> {
     if len == 0 {
         return Ok(0..0);
     }
@@ -56,7 +56,7 @@ fn put(mem: &mut [u8], ptr: u32, data: &[u8]) -> Result<(), Errno> {
     Ok(())
 }
 
-fn put_u32(mem: &mut [u8], ptr: u32, v: u32) -> Result<(), Errno> {
+pub(crate) fn put_u32(mem: &mut [u8], ptr: u32, v: u32) -> Result<(), Errno> {
     put(mem, ptr, &v.to_le_bytes())
 }
 
@@ -68,7 +68,7 @@ fn le64(b: &[u8], at: usize) -> u64 {
     u64::from(le32(b, at)) | u64::from(le32(b, at + 4)) << 32
 }
 
-fn text(mem: &[u8], ptr: u32, len: u32, max: u32) -> Result<String, Errno> {
+pub(crate) fn text(mem: &[u8], ptr: u32, len: u32, max: u32) -> Result<String, Errno> {
     if len > max {
         return Err(Errno::Inval);
     }
@@ -96,7 +96,7 @@ fn strings(mem: &[u8], ptr: u32, len: u32, count: u32) -> Result<Vec<String>, Er
 }
 
 /// An errno for the guest, or the trap that ends it.
-fn ret(r: R<()>) -> wasmtime::Result<u32> {
+pub(crate) fn ret(r: R<()>) -> wasmtime::Result<u32> {
     match r {
         Ok(()) => Ok(0),
         Err(Fail::Errno(e)) => Ok(e as u32),
@@ -565,6 +565,11 @@ pub(crate) fn add_to_linker(l: &mut Linker<ProcCtx>) -> wasmtime::Result<()> {
     l.func_wrap("wasi_snapshot_preview1", "poll_oneoff", |mut c: Cx, a: u32, b: u32, n: u32, r: u32| {
         ret(poll_oneoff(&mut c, a, b, n, r))
     })?;
+    // wasmtime-wasi's version traps on 126 and above, but statuses go to 255
+    // (abi/lnx_proc.h): ssh's own failures are 255, Ctrl-C at a prompt 130.
+    l.func_wrap("wasi_snapshot_preview1", "proc_exit", |_: Cx, status: u32| -> wasmtime::Result<()> {
+        Err(I32Exit((status & 0xff) as i32).into())
+    })?;
     l.allow_shadowing(false);
 
     let m = "lnx_proc";
@@ -631,5 +636,6 @@ pub(crate) fn add_to_linker(l: &mut Linker<ProcCtx>) -> wasmtime::Result<()> {
     })?;
     l.func_wrap(m, "poll_event", |mut c: Cx, t: i32, r: u32| poll_event(&mut c, t, r))?;
     l.func_wrap(m, "display_info", |mut c: Cx, r: u32| ret(display_info(&mut c, r)))?;
-    Ok(())
+
+    crate::net::add_to_linker(l)
 }

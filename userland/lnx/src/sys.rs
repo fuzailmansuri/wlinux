@@ -1,5 +1,5 @@
-//! Raw host imports, exactly as declared in abi/lnx_proc.h, abi/lnx_tty.h and
-//! abi/lnx_gfx.h. On other targets (host tests) every call is a stub that
+//! Raw host imports, exactly as declared in abi/lnx_proc.h, abi/lnx_tty.h,
+//! abi/lnx_gfx.h and abi/lnx_net.h. On other targets (host tests) every call is a stub that
 //! fails with ENOSYS, so code using this crate still compiles and runs there.
 
 /// `lnx_stdio_t`: 20 bytes, all little-endian u32.
@@ -37,6 +37,17 @@ pub struct RawDisplayInfo {
     pub mode: u32,
 }
 
+/// `lnx_pollfd_t`: 16 bytes.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RawPollFd {
+    pub kind: u32,
+    pub id: u32,
+    pub events: u32,
+    pub revents: u32,
+}
+
+const _: () = assert!(size_of::<RawPollFd>() == 16);
 const _: () = assert!(size_of::<RawStdio>() == 20);
 const _: () = assert!(size_of::<RawEvent>() == 32);
 const _: () = assert!(size_of::<RawDisplayInfo>() == 16);
@@ -93,6 +104,18 @@ pub mod gfx {
     }
 }
 
+#[cfg(target_os = "wasi")]
+pub mod net {
+    use super::RawPollFd;
+    #[link(wasm_import_module = "lnx_net")]
+    unsafe extern "C" {
+        pub fn connect(host: *const u8, host_len: u32, port: u32, timeout_ms: u32, ret_handle: *mut u32) -> u32;
+        pub fn recv(handle: u32, buf: *mut u8, len: u32, ret_n: *mut u32) -> u32;
+        pub fn send(handle: u32, buf: *const u8, len: u32, ret_n: *mut u32) -> u32;
+        pub fn poll(fds: *mut RawPollFd, count: u32, timeout_ms: i32, ret_n: *mut u32) -> u32;
+    }
+}
+
 // Host stubs: same signatures, every call fails with ENOSYS (52).
 #[cfg(not(target_os = "wasi"))]
 #[allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
@@ -134,4 +157,15 @@ pub mod gfx {
     pub unsafe fn window_present(_: u32, _: *const u8, _: u32, _: u32, _: u32) -> u32 { ENOSYS }
     pub unsafe fn poll_event(_: i32, _: *mut RawEvent) -> u32 { 0 }
     pub unsafe fn display_info(_: *mut RawDisplayInfo) -> u32 { ENOSYS }
+}
+
+#[cfg(not(target_os = "wasi"))]
+#[allow(clippy::missing_safety_doc)]
+pub mod net {
+    use super::RawPollFd;
+    const ENOSYS: u32 = 52;
+    pub unsafe fn connect(_: *const u8, _: u32, _: u32, _: u32, _: *mut u32) -> u32 { ENOSYS }
+    pub unsafe fn recv(_: u32, _: *mut u8, _: u32, _: *mut u32) -> u32 { ENOSYS }
+    pub unsafe fn send(_: u32, _: *const u8, _: u32, _: *mut u32) -> u32 { ENOSYS }
+    pub unsafe fn poll(_: *mut RawPollFd, _: u32, _: i32, _: *mut u32) -> u32 { ENOSYS }
 }

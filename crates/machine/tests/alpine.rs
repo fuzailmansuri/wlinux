@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Shreya Deshannavar
+//! Boots the real Alpine Linux. It needs the files that scripts/kernel makes:
+//!   scripts/build cargo test --release -p wlx-machine -- --ignored
+
+use std::fs::File;
+use std::net::{TcpListener, UdpSocket};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
+use wasmtime::Module;
+use wlx_machine::{Bundle, Disk, cable, engine, gateway, remote};
+
+/// The compiled kernel, as it is in the APK.
+static KERNEL: LazyLock<Vec<u8>> = LazyLock::new(|| {
+    let wasm = std::fs::read(files().join("kernel.wasm")).expect("run scripts/kernel first");
+    let code = Module::new(&engine().unwrap(), &wasm).unwrap().serialize().unwrap();
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    std::io::Write::write_all(&mut gz, &code).unwrap();
+    gz.finish().unwrap()
+});
+
+/// A machine put together as the app does it, but in one process.
+struct Machine {
+    remote: Arc<remote::Remote>,
+    output: Receiver<Vec<u8>>,
+    reason: std::thread::JoinHandle<Option<String>>,
+    allow_local: Arc<AtomicBool>,
+}
+
+impl Machine {
+    fn boot(data: &Path) -> Machine {
+        let boot = std::fs::read(files().join("boot.wasm")).unwrap();
+        if !data.exists() {
+            Disk::create(&Bundle::parse(&boot).unwrap().data_disk, data).unwrap();
+        }
+        let system = File::open(files().join("alpine.erofs")).unwrap();
+        let size = system.metadata().unwrap().len();
+        let data = File::options().read(true).write(true).open(data).unwrap();
+        let disks = vec![Disk::part(system, 0, size), Disk::new(data, false).unwrap()];
+
+        let (net, far_end) = cable().unwrap();
+        let allow_local = Arc::new(AtomicBool::new(false));
+        let allow = allow_local.clone();
+        std::thread::spawn(move || gateway::run(far_end, &allow).unwrap());
+        let (ours, console) = cable().unwrap();
+        LazyLock::force(&KERNEL);
+        let thread = std::thread::Builder::new().stack_size(4 << 20);
+        thread.spawn(move || remote::serve(console, &KERNEL[..], &boot, disks, net, 256)).unwrap();
+
+        let remote = Arc::new(remote::Remote::new(ours));
+        remote.resize(132, 43);
+        let (send, output) = channel();
+        let r = remote.clone();
+        let reason = std::thread::spawn(move || r.wait(|b| drop(send.send(b.to_vec()))));
+        let machine = Machine { remote, output, reason, allow_local };
+        machine.wait_for("⇒");
+        machine
+    }
+
+    /// Everything printed until `text` appears.
+    fn wait_for(&self, text: &str) -> String {
+        let (mut seen, end) = (Vec::new(), Instant::now() + Duration::from_secs(60));
+        loop {
+            let left = end.saturating_duration_since(Instant::now());
+            let seen_text = String::from_utf8_lossy(&seen).into_owned();
+            if seen_text.contains(text) {
+                return seen_text;
+            }
+            match self.output.recv_timeout(left) {
+                Ok(b) => seen.extend(b),
+                Err(e) => panic!("no {text:?} ({e}) in: {seen_text}"),
+            }
+        }
+    }
+
+    fn shell(&self, command: &str) -> String {
+        // The quotes keep the echoed command line from matching.
+        self.remote.input(format!("{command}; echo do''ne\n").as_bytes());
+        self.wait_for("done")
+    }
+
+    fn ended(self) -> Option<String> {
+        self.reason.join().unwrap()
+    }
+
+    fn power_off(self) {
+        self.remote.input(b"sudo poweroff\n");
+        assert_eq!(self.ended().as_deref(), Some(""));
+    }
+}
+
+/// A folder of its own for a test, and where to put the data disk in it.
+fn data_disk(test: &str) -> (PathBuf, PathBuf) {
+    let dir = files().join(format!("test-{test}-{}", std::process::id()));
+    std::fs::create_dir(&dir).unwrap();
+    let data = dir.join("data.ext4");
+    (dir, data)
+}
+
+fn files() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/machine")
+}
+
+#[test]
+#[ignore = "needs scripts/kernel"]
+fn alpine_runs_programs_and_keeps_files() {
+    let (dir, data) = data_disk("files");
+
+    let m = Machine::boot(&data);
+    assert!(m.shell("uname -sm").contains("Linux aarch64"));
+    // Long enough for the kernel to compile the loop: both ways must agree.
+    let sum = m.shell("head -c 8000000 /dev/zero | sha256sum");
+    assert!(sum.contains("6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67"), "{sum}");
+    assert!(m.shell("stty size").contains("43 132"));
+    m.shell("echo still here > ~/note.txt");
+    m.power_off();
+
+    let m = Machine::boot(&data);
+    assert!(m.shell("cat ~/note.txt").contains("still here"));
+    m.power_off();
+
+    // Closing the window stops a busy machine, and what it wrote is kept.
+    let m = Machine::boot(&data);
+    m.remote.input(b"echo and this > ~/last.txt; while :; do :; done\n");
+    std::thread::sleep(Duration::from_secs(2));
+    m.remote.stop();
+    assert_eq!(m.ended().as_deref(), Some(""));
+    let m = Machine::boot(&data);
+    assert!(m.shell("cat ~/last.txt").contains("and this"));
+    m.power_off();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel"]
+fn local_addresses_are_refused_unless_allowed() {
+    // This computer's address in its network (nothing is sent to find it).
+    let probe = UdpSocket::bind("0.0.0.0:0").unwrap();
+    probe.connect("192.0.2.1:9").expect("this test needs a network");
+    let server = TcpListener::bind((probe.local_addr().unwrap().ip(), 0)).unwrap();
+    let at = server.local_addr().unwrap();
+    let served = Arc::new(AtomicBool::new(false));
+    let seen = served.clone();
+    std::thread::spawn(move || {
+        for s in server.incoming() {
+            seen.store(true, Relaxed);
+            let s = s.unwrap();
+            // Sends everything back, then closes.
+            std::io::copy(&mut &s, &mut &s).unwrap();
+        }
+    });
+
+    let (dir, data) = data_disk("net");
+    let m = Machine::boot(&data);
+    let send = format!("head -c 8000000 /dev/zero | nc {} {} | sha256sum", at.ip(), at.port());
+    let same = "6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67";
+    let out = m.shell(&format!("wget http://{at}; sudo wget http://{at}"));
+    assert_eq!(out.matches("Connection refused").count(), 2, "{out}");
+    assert!(!m.shell(&send).contains(same));
+    assert!(!served.load(Relaxed), "Linux reached the local network");
+
+    m.allow_local.store(true, Relaxed);
+    let out = m.shell(&send);
+    assert!(out.contains(same), "{out}");
+
+    // The gateway's own addresses lead nowhere.
+    let out = m.shell("wget http://10.0.2.2; wget http://10.0.2.3");
+    assert_eq!(out.matches("Connection refused").count(), 2, "{out}");
+    m.power_off();
+    std::fs::remove_dir_all(&dir).unwrap();
+}

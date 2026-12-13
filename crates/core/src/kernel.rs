@@ -605,6 +605,7 @@ impl KernelInner {
             stdio: req.stdio,
             handles: BTreeMap::new(),
             next_handle: 1,
+            poll_waker: None,
             // One memory and one table, so the per-item limits bound the total.
             limits: StoreLimitsBuilder::new()
                 .memory_size(MAX_MEMORY)

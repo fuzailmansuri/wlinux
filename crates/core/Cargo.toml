@@ -15,7 +15,7 @@ serde = { version = "1", features = ["derive"] }
 toml = "1.2"
 sha2 = "0.10"
 wasmparser = { version = "0.263", default-features = false, features = ["std"] }
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "event"] }
 tokio = { version = "1", default-features = false, features = ["io-util"] }
 bytes = "1"
 
@@ -23,3 +23,5 @@ bytes = "1"
 # The Pulley interpreter on the host, to test what armeabi-v7a phones run
 # (wasmtime enables it by itself there: Cranelift has no 32-bit ARM backend).
 wasmtime = { workspace = true, features = ["pulley"] }
+# listen() with no backlog: a connect that hangs, for the lnx_net tests.
+rustix = { version = "1", features = ["net"] }

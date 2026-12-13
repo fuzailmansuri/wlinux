@@ -4,8 +4,8 @@
 #   ../scripts/build cargo run --target x86_64-unknown-linux-gnu -p icongen
 [workspace]
 resolver = "3"
-members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend", "icongen"]
-default-members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend"]
+members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend", "ssh", "icongen"]
+default-members = ["hello", "lnx", "sh", "extras", "coreutils", "paint", "imgview", "huekeeper", "brookbend", "ssh"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,6 +14,11 @@ edition = "2024"
 [workspace.dependencies]
 lnx = { path = "lnx" }
 png = "0.18.1"
+
+# An SSH client that can end its input and receive faster than 20 kB/s
+# (third_party/sunset/WLINUX-PATCH.md).
+[patch.crates-io]
+sunset = { path = "../third_party/sunset" }
 
 [profile.release]
 opt-level = "s"

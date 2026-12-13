@@ -47,6 +47,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.runtime.Machine
 import org.wlinux.app.ui.theme.Wl
 import java.io.IOException
 
@@ -76,6 +77,7 @@ private fun SettingsMain(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var uninstalling by remember { mutableStateOf<AppInfo?>(null) }
+    var resetting by remember { mutableStateOf(false) }
     val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     // Apps shipped in the APK (the terminal needs sh and coreutils) cannot be uninstalled.
     val bundled = remember { context.assets.list("rootfs/etc/apps").orEmpty().map { it.removeSuffix(".toml") }.toSet() }
@@ -85,6 +87,11 @@ private fun SettingsMain(
         LazyColumn(Modifier.fillMaxSize()) {
             item { SectionHeader("Display") }
             item { DesktopModeRow() }
+            if (Machine.supported(context)) {
+                item { SectionHeader("Linux") }
+                item { LocalNetworkRow() }
+                item { ActionRow("Reset Linux", "Delete every program and file in it and start fresh") { resetting = true } }
+            }
             item { SectionHeader("Apps") }
             item { ActionRow("Install a package", "Choose a .wasm file", onInstall) }
             items(apps, key = { it.name }) { app ->
@@ -96,6 +103,24 @@ private fun SettingsMain(
             item { ActionRow("wlinux", "Version $version") {} }
             item { ActionRow("Licences", "Third-party notices") { onPage(SettingsPage.LICENCES) } }
         }
+    }
+
+    if (resetting) {
+        AlertDialog(
+            onDismissRequest = { resetting = false },
+            title = { Text("Reset Linux?") },
+            text = { Text("Everything in Linux is deleted: the programs you installed and your files there. This cannot be undone.") },
+            confirmButton = {
+                TextButton({
+                    resetting = false
+                    scope.launch {
+                        val ok = withContext(Dispatchers.IO) { Machine.reset(context) }
+                        context.toast(if (ok) "Linux was reset" else "Linux is running: close the Terminal window first")
+                    }
+                }) { Text("Delete everything", color = Wl.danger) }
+            },
+            dismissButton = { TextButton({ resetting = false }) { Text("Cancel") } },
+        )
     }
 
     uninstalling?.let { app ->
@@ -123,20 +148,38 @@ private fun DesktopModeRow() {
     val scope = rememberCoroutineScope()
     var desktop by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { desktop = withContext(Dispatchers.IO) { Native.isDesktopMode() } }
+    SwitchRow("Desktop mode", "Floating windows and a taskbar. Apps keep running when you switch.", desktop) { on ->
+        desktop = on
+        scope.launch(Dispatchers.IO) { Native.setDesktopMode(on) }
+    }
+}
+
+@Composable
+private fun LocalNetworkRow() {
+    val context = LocalContext.current
+    var allow by remember { mutableStateOf(Machine.localNetwork(context)) }
+    SwitchRow(
+        "Use the home network",
+        "Let Linux reach devices on your Wi-Fi, such as your router or computer. The internet always works.",
+        allow,
+    ) { on ->
+        allow = on
+        Machine.setLocalNetwork(context, on)
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth()
-            .toggleable(desktop, role = Role.Switch) { on ->
-                desktop = on
-                scope.launch(Dispatchers.IO) { Native.setDesktopMode(on) }
-            }
+        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text("Desktop mode")
-            Text("Floating windows and a taskbar. Apps keep running when you switch.", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+            Text(title)
+            Text(subtitle, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
         }
-        Switch(desktop, null)
+        Switch(on, null)
     }
 }
 

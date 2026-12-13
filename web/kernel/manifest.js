@@ -491,6 +491,9 @@ export function checkModule(wasm) {
           else if (kind === 4) { s.u8(); s.leb(); }
           else throw new Error(`unknown import kind ${kind}`);
           if (mod === 'lnx_gfx') importsGfx = true;
+          else if (mod === 'lnx_net') {
+            throw new Error('\u0000this app needs the network, which only the Android version has (browsers cannot open TCP connections)');
+          }
           else if (!['wasi_snapshot_preview1', 'lnx_proc', 'lnx_tty'].includes(mod)) {
             throw new Error(`\u0000imports from unknown module ${JSON.stringify(mod)}: not a wasm32-wasip1 command`);
           }

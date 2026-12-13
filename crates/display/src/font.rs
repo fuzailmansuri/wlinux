@@ -18,5 +18,11 @@ fn find(c: u32) -> Option<&'static [u8]> {
 
 /// The 16 rows of `c`'s glyph; a hollow box for characters the font lacks.
 pub fn glyph(c: char) -> &'static [u8] {
+    let c = match c {
+        '\t' => ' ',  // what the terminal keeps in a tab's first cell
+        '⇒' => '→', // Alpine's prompt
+        '▽' => '▼', // htop
+        c => c,
+    };
     find(c as u32).or_else(|| find(0x25A1)).unwrap_or(&[0; 16])
 }

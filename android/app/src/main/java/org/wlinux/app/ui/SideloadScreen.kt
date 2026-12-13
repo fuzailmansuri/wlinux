@@ -53,7 +53,7 @@ import java.io.IOException
 
 private sealed interface Sideload {
     data object Working : Sideload
-    data class Review(val file: File, val app: AppInfo) : Sideload
+    data class Review(val file: File, val app: AppInfo, val replaces: AppInfo?) : Sideload
     data class Done(val ok: Boolean, val message: String) : Sideload
 }
 
@@ -83,7 +83,13 @@ private suspend fun inspect(context: Context, uri: Uri, file: File): Sideload {
     errorOf(answer)?.let { return Sideload.Done(false, it) }
     val manifest = JSONObject(answer).optJSONObject("manifest")
         ?: return Sideload.Done(false, "The package has no manifest the core could read.")
-    return Sideload.Review(file, parseApp(manifest))
+    val app = parseApp(manifest)
+    // Same name = the core replaces that app's program, and a replaced built-in would keep
+    // its built-in label (Settings offers no Uninstall for it).
+    if (context.assets.list("rootfs/etc/apps")?.contains("${app.name}.toml") == true) {
+        return Sideload.Done(false, "Not installed: ${app.name} is the name of a built-in app.")
+    }
+    return Sideload.Review(file, app, loadApps().find { it.name == app.name })
 }
 
 @Composable
@@ -111,7 +117,7 @@ fun SideloadScreen(uri: Uri, onDone: () -> Unit) {
                 Text(s.message, color = if (s.ok) Wl.text else Wl.danger)
                 Button(finish) { Text("Done") }
             }
-            is Sideload.Review -> GrantsForm(s.app, onCancel = finish) { manifest ->
+            is Sideload.Review -> GrantsForm(s.app, s.replaces, onCancel = finish) { manifest ->
                 state = Sideload.Working
                 scope.launch {
                     val answer = withContext(Dispatchers.IO) { Native.installPackage(s.file.path, manifest.toString()) }
@@ -131,18 +137,24 @@ fun SideloadScreen(uri: Uri, onDone: () -> Unit) {
 
 /** The requested grants, each of which the user may turn off (or reduce to read-only). */
 @Composable
-private fun GrantsForm(app: AppInfo, onCancel: () -> Unit, onInstall: (JSONObject) -> Unit) {
+private fun GrantsForm(app: AppInfo, replaces: AppInfo?, onCancel: () -> Unit, onInstall: (JSONObject) -> Unit) {
     val g = app.grants
     val fsOn = remember { mutableStateListOf(*Array(g.fs.size) { true }) }
     val fsWrite = remember { mutableStateListOf(*Array(g.fs.size) { g.fs[it].rw }) }
     var gfx by remember { mutableStateOf(g.gfx) }
     var proc by remember { mutableStateOf(g.proc) }
     var system by remember { mutableStateOf(g.system) }
+    var net by remember { mutableStateOf(g.net) }
 
     Text(app.title, style = MaterialTheme.typography.titleLarge)
     Text(listOf(app.name, app.version, app.kind).filter { it.isNotEmpty() }.joinToString(" · "), color = Wl.muted)
+    if (replaces != null) {
+        Text("It replaces the installed ${replaces.title} ${replaces.version}".trimEnd() + ".", color = Wl.danger)
+    }
+    val commands = app.json.optJSONArray("commands")?.let { a -> List(a.length()) { a.optString(it) } }.orEmpty()
+    if (commands.isNotEmpty()) Text("Terminal commands it adds: ${commands.joinToString(", ")}")
     Text(
-        if (g.fs.isEmpty() && !g.gfx && !g.proc && !g.system) "It asks for no permissions."
+        if (g.fs.isEmpty() && !g.gfx && !g.proc && !g.system && !g.net) "It asks for no permissions."
         else "It asks for these permissions. Turn off any you do not want to give:",
     )
     g.fs.forEachIndexed { i, grant ->
@@ -164,6 +176,11 @@ private fun GrantsForm(app: AppInfo, onCancel: () -> Unit, onInstall: (JSONObjec
     if (g.gfx) GrantRow("Windows", "Open windows on the display", gfx) { gfx = it }
     if (g.proc) GrantRow("Programs", "Start other programs", proc) { proc = it }
     if (g.system) GrantRow("System", "See every file (read-only) and every process", system) { system = it }
+    if (g.net) {
+        GrantRow("Network", "Connect to any computer on the internet or your local network, and send it what this app can read", net) {
+            net = it
+        }
+    }
 
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.End)) {
         OutlinedButton(onCancel) { Text("Cancel") }
@@ -173,6 +190,7 @@ private fun GrantsForm(app: AppInfo, onCancel: () -> Unit, onInstall: (JSONObjec
                 gfx = g.gfx && gfx,
                 proc = g.proc && proc,
                 system = g.system && system,
+                net = g.net && net,
             )
             onInstall(JSONObject(app.json.toString()).put("grants", grants.toJson()))
         }) { Text("Install") }

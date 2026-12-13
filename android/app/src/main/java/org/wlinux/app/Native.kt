@@ -92,4 +92,29 @@ object Native {
     external fun installPackage(path: String, manifestJson: String): String?
 
     external fun uninstall(app: String): Boolean
+
+    // ------------------------------------------------ the Linux machine (runtime/Machine.kt)
+    // Only on 64-bit phones: elsewhere these throw UnsatisfiedLinkError.
+
+    /** Shows the window of the machine whose disk file is [disk]. The boot files are
+     *  [bootLen] bytes at [bootStart] of [bootFd]. Returns `[window id]` if it was running,
+     *  `[window id, console, net, disk]` (file descriptors, now the caller's) if it must be
+     *  started: pass them to [runLinux], then call [serveLinux]. Null on failure. Blocks. */
+    external fun openLinux(disk: String, bootFd: Int, bootStart: Long, bootLen: Long): IntArray?
+
+    /** Shows what the machine writes until it ends. Blocks. */
+    external fun serveLinux()
+
+    /** Linux writes its files to the disk now. May block. */
+    external fun syncLinux()
+
+    external fun setLinuxLocalNetwork(allow: Boolean)
+
+    /** Deletes the disk; false if it is in use. Blocks. */
+    external fun resetLinux(disk: String): Boolean
+
+    /** In the isolated process: the machine itself. [fds] (taken over): console, net, disk, then
+     *  the files with the kernel, the boot files and the system disk, each a start and a length
+     *  in [ranges]. Blocks until the machine ends. */
+    external fun runLinux(fds: IntArray, ranges: LongArray, memoryMib: Int)
 }

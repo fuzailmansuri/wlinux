@@ -8,8 +8,10 @@ launcher = false
 
 [grants]
 fs = [{ path = "/home/user", mode = "rw" }, { path = "/tmp", mode = "rw" }]
-# gfx only so that GUI apps started from a terminal (imgview pic.png) keep it:
-# a child gets its own grants intersected with its parent's. sh never draws.
+# gfx and net only so that programs started from a terminal (imgview pic.png,
+# ssh) keep them: a child gets its own grants intersected with its parent's.
+# sh never draws or connects.
 gfx = true
 proc = true
 system = true
+net = true

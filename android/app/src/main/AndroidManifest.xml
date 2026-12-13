@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- For what the user runs in Linux, and for apps whose "net" grant the user approved;
+         the app itself connects nowhere. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -59,6 +62,13 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Runs the user's Linux programs (WebAssembly modules executed inside this app) so they keep running while the user switches to other apps. No other foreground service type covers a general-purpose app runtime." />
         </service>
+
+        <!-- The Linux machine: a process without files, network or any permission. -->
+        <service
+            android:name=".runtime.MachineService"
+            android:exported="false"
+            android:isolatedProcess="true"
+            android:process=":linux" />
 
         <!-- Shares files from /home/user (res/xml/file_paths.xml) with other apps. -->
         <provider

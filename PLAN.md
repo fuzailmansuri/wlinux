@@ -7,15 +7,21 @@ Working name `wlinux`, package id `org.wlinux.app` (placeholders: rename anytime
 One APK that installs on any Android 7+ phone or tablet and gives a Linux-like OS:
 a shell, coreutils, a file manager, and GUI apps on one shared display, in a
 phone mode (fullscreen) and a desktop mode (windows and a taskbar). Every Linux
-program is a `.wasm` file run by wasmtime in its own sandbox. It is not a real
-kernel (unlike the reference, unkernel); it is a Linux *experience* whose
-apps can only touch what their manifest grants.
+program is a `.wasm` file run by wasmtime in its own sandbox, and can only touch
+what its manifest grants.
+
+Since 2026-12-13 the goal for v0.1 also includes a **real Linux machine**: the
+unkernel Linux kernel with Alpine, running inside wasmtime in the same APK, so
+people can install normal Linux software. See "v0.1: the Linux machine" below.
+The `.wasm` apps stay as they are.
 
 ## Decisions (agreed with the user)
 
 | Topic | Decision |
 | --- | --- |
-| Architecture | Rust core embedding wasmtime, called from a Kotlin app via JNI. No WebView, no real kernel. |
+| Architecture | Rust core embedding wasmtime, called from a Kotlin app via JNI. No WebView. The real Linux kernel (v0.1) is one more wasm module run by that core. |
+| Licence | Our code is MIT (2026-12-13). No GPL code may be copied into it. The kernel is a separate GPL-2.0 program in the APK: ship its licence and a link to its exact source. unkernel's `js/` and `web/` are MIT and may be translated with their notice. |
+| Focus | Android only for now (2026-12-13). The web version and iPhone are on hold; `web/` stays but new features need not work there. |
 | Apps | WASI preview1 core modules (`wasm32-wasip1`), all written in Rust. Bundled set + sideloaded `.wasm` with a manifest the user approves. |
 | Bundled apps | shell, coreutils (uutils `feat_wasm`), file manager (Android-native), demo GUI apps + original games. |
 | Display | ONE built-in display server (compositor in the Rust core) drawing into ONE Android `SurfaceView`. Phone mode = focused window fullscreen; desktop mode = floating resizable windows + taskbar. Switching modes is a relayout only: apps never restart. No Termux:X11/VNC (X11 apps cannot exist as WASI). |
@@ -202,6 +208,79 @@ the checks → fixes or returns findings → head integrates.
    (known_hosts trust on first use, password and ed25519 key auth, `ssh-keygen`).
    The web version stays offline: browsers cannot open TCP, and a relay was declined.
    An app catalog (`pkg install`) comes later, once hosting is chosen.
+
+## v0.1: the Linux machine (user's choice, 2026-12-13)
+
+A real Linux terminal that can install apps, keeps its files, and cannot harm the
+phone. Code: `crates/machine` (wlx-machine). arm64 and x86_64 only; 32-bit phones
+keep just the `.wasm` apps.
+
+In v0.1: Alpine in the existing terminal window; a disk that survives restarts;
+internet through the phone's own connection; a "Get apps" screen (about 10
+terminal apps) next to `apk add`; copy, paste and text size in the terminal; one
+folder shared with Android; reset and backup; storage and memory limits.
+
+Safety rules:
+- Linux reaches the host only through the imports `crates/machine` links, and
+  every address it passes is checked.
+- Local addresses (the home network and the phone itself) are blocked unless the
+  user allows them. Check the resolved address, not the name.
+- The engine runs in an Android `isolatedProcess`, which cannot open files or
+  create network sockets; the main process passes it open files and does the
+  networking.
+- Permissions: only internet access is added. Never storage or contacts.
+
+Steps:
+1. Boot on the laptop. *Check:* an Alpine shell answers `uname -a`, and a file
+   survives a restart.
+   - Done 2026-12-13, both checks met (`crates/machine/tests/alpine.rs`). A shell
+     prompt comes 0.3 s after the kernel is loaded; loading it precompiled takes
+     0.06 s, compiling it 29 s, so the APK build must do that.
+   - `scripts/kernel` downloads the pinned kernel and Alpine and prepares the
+     kernel: Binaryen's Asyncify pass lets it switch between tasks, which wasmtime
+     cannot do for such a module on arm64.
+   - Speed on the laptop (on battery): ordinary commands start in 4 ms, but
+     computing is far slower than native. 100,000 rounds of a shell loop 8 s,
+     `seq 100000 | sort -r` 4.8 s, sha256 of 8 MB 0.8 s, busybox awk about 50 times
+     native. unkernel reports 3.1 s for the `sort` in Node on a desktop, so this is
+     what the design gives, not a fault of ours.
+   - The engine uses hardware memory checks (1.75 times faster), so it must run in
+     its own process, which step 3 does anyway.
+   - Open: wasmtime never frees compiled guest code. At 128 MiB of it new code is
+     only interpreted (2-4 times slower) until the machine restarts. If a long
+     session reaches that, move the kernel to a fresh wasmtime store while no task
+     is running (its stacks are in memory at every task switch).
+2. Speed test on a real arm64 phone. *Check:* boot time, `apk add python3`, memory
+   and heat are acceptable; decide here whether to go on.
+   - `crates/machine` compiles for arm64 Android; not run on a phone yet.
+   - To compare with, on the laptop: `apk add python3` 16 s, `python3 -c "print(1)"`
+     0.7-1.0 s, `node -e` 3.2 s, git, nano, htop and ssh work. 102 MB of memory after
+     boot, 189 MB after installing and running Python (Linux has 256 MB). 0.1% of one
+     core when idle.
+3. The isolated process and the filtered network. *Check:* root inside Linux can
+   reach neither the app's files nor local addresses.
+   - Network done 2026-12-13 on the laptop (`gateway.rs`, smoltcp for TCP/IP), and
+     the check for local addresses is an automated test. The engine only passes
+     Ethernet frames through a socket pair; `gateway::run` at the other end makes the
+     connections, so on Android it runs in the main process, outside the sandbox.
+   - Not offered: IPv6, UDP other than DNS, ping beyond the router.
+   - In the APK, 2026-12-13, checked on the x86_64 emulator (Android 15): Linux boots
+     in the isolated process (`isolated_app`), `apk add python3 nano htop git`, files
+     kept after closing and after a force-stop, home network refused until switched on
+     in Settings, the phone itself always refused, power-off, reset. 0% CPU when
+     idle, about 140 MB. `scripts/kernel` must have run before the APK is built.
+   - The Terminal icon opens Linux (one window); there is no icon of its own. The small
+     shell of the .wasm apps opens there only on phones that cannot run Linux (32-bit).
+   - The arm64 APK is built (`dist/wlinux-0.1.0-linux-arm64.apk`, 28 MB), but not yet
+     tried on a real phone.
+   - The `ssh` app is left out of the APK for now (its source stays).
+4. Get apps, shared folder, backup and reset, copy/paste and text size.
+5. Limits, licences, signing, Android developer verification, release.
+
+Not in v0.1: graphical Linux apps, sound, Debian, opening a Linux web server in the
+phone's browser, several machines (v0.2); USB, Bluetooth, camera, GPU, Docker.
+On Android, Alpine's packages replace the `ssh` command of phase 6 and the `edit`
+command of phase 5.
 
 ## Risks
 

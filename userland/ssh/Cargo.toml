@@ -1,0 +1,14 @@
+[package]
+name = "ssh"
+version.workspace = true
+edition.workspace = true
+description = "ssh and ssh-keygen for wlinux, on the sunset SSH library"
+
+[dependencies]
+lnx.workspace = true
+sunset = { version = "0.6.0", features = ["std", "openssh-key"] }
+# Key files, encrypted ones too, and known_hosts lines.
+ssh-key = { version = "0.7.0", default-features = false, features = ["ed25519", "encryption", "std"] }
+getrandom = { version = "0.4", features = ["sys_rng"] }
+rand_core = "0.10"
+zeroize = "1"

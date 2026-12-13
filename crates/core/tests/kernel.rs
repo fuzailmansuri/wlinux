@@ -2,6 +2,8 @@
 //! lnx_gfx. Guests: crates/core/tests/guests (one binary `t`), built here
 //! with a nested cargo into target/core-test-guests.
 
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -51,6 +53,7 @@ fn grants(system: bool, proc: bool, gfx: bool, fs: &[(&str, FsMode)]) -> Grants 
         proc,
         system,
         fs: fs.iter().map(|&(p, mode)| FsGrant { path: p.into(), mode }).collect(),
+        ..Grants::default()
     }
 }
 
@@ -305,6 +308,7 @@ fn kernel_is_send_sync() {
 fn spawn_and_exit_codes() {
     let e = setup("spawn");
     assert_eq!(e.run(&["t", "exit", "3"]).0, 3);
+    assert_eq!(e.run(&["t", "exit", "255"]).0, 255);
     let pid = e.k.launch("t", &s(&["exit", "5"])).unwrap();
     assert_eq!(e.exit(pid), 5);
     assert!(e.output(&["t", "spawnx", "/bin/t", "--", "t", "exit", "7"]).contains("spawn=0 wait=0 status=7"));
@@ -598,7 +602,7 @@ fn manifests_install_uninstall() {
     let m = e.k.inspect_package(guest()).unwrap();
     assert!(m.name.starts_with("app-") && m.commands == vec![m.name.clone()], "{m:?}");
     assert_eq!(m.grants, Grants::unknown_module());
-    assert!(m.grants.gfx && !m.grants.proc && !m.grants.system, "rule 3: {:?}", m.grants);
+    assert!(m.grants.gfx && !m.grants.proc && !m.grants.system && !m.grants.net, "rule 3: {:?}", m.grants);
     assert_eq!(m.grants.fs, vec![FsGrant { path: "/home/user".into(), mode: Rw }]);
 
     let toml = "name = \"embedded\"\ntitle = \"Embedded\"\ncommands = [\"emb\"]\n\
@@ -709,4 +713,105 @@ fn gfx_calls() {
     e.k.kill(pid, 9);
     assert_eq!(e.exit(pid), 137);
     assert!(e.win.st.lock().unwrap().woken.contains(&pid));
+}
+
+// ------------------------------------------------------------ net
+
+/// `net` (no proc) and `netsh` (net and proc), besides the usual apps.
+fn install_net(k: &Kernel) {
+    let home = [("/home/user", Rw), ("/bin", Ro)];
+    k.install(guest(), manifest("net", Kind::Cli, Grants { net: true, ..grants(false, false, false, &home) })).unwrap();
+    k.install(guest(), manifest("netsh", Kind::Cli, Grants { net: true, ..grants(false, true, false, &home) })).unwrap();
+}
+
+/// A listener whose accept queue is full: further connects hang.
+fn full_listener() -> (TcpListener, Vec<TcpStream>, String) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    rustix::net::listen(&l, 0).unwrap();
+    let addr = l.local_addr().unwrap();
+    let mut held = Vec::new();
+    while let Ok(c) = TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
+        held.push(c);
+        assert!(held.len() < 50, "the accept queue never fills");
+    }
+    let port = addr.port().to_string();
+    (l, held, port)
+}
+
+#[test]
+fn net_stdio_and_socket_together() {
+    let e = setup("net");
+    install_net(&e.k);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    let (pid, tty, sink) = e.start(&["netsh", "net", "localhost", &port, "10000"]);
+    let (mut peer, _) = l.accept().unwrap();
+    sink.wait_for("connect=0");
+    // 6 = EAGAIN; the socket is writable (2) at once.
+    sink.wait_for("again=6 idle=true timeout=0 writable=0:1:2");
+    // Both directions, from one blocking poll.
+    tty.input(b"typed\r");
+    let mut b = [0u8; 5];
+    peer.read_exact(&mut b).unwrap();
+    assert_eq!(&b, b"typed");
+    peer.write_all(b"hello").unwrap();
+    sink.wait_for("sock:hello");
+    drop(peer);
+    sink.wait_for("end=0");
+    sink.wait_for("read=8 stdio=28 close=0 send=8 poll=8");
+    assert_eq!(e.exit(pid), 0);
+}
+
+#[test]
+fn net_needs_the_grant() {
+    let e = setup("net-grant");
+    install_net(&e.k);
+    let denied = "denied=63,63,63,63";
+    assert!(e.output(&["t", "netdenied"]).contains(denied));
+    // A parent without the grant cannot get it through a child that has it,
+    // and a child without it does not inherit it.
+    assert!(e.output(&["t", "spawnx", "/bin/net", "--", "net", "netdenied"]).contains(denied));
+    assert!(e.output(&["netsh", "spawnx", "/bin/ro", "--", "ro", "netdenied"]).contains(denied));
+    let out = e.output(&["netsh", "spawnx", "/bin/net", "--", "net", "netdenied"]);
+    assert!(out.contains("denied=14,8,8,0"), "granted, so refused by the (closed) port only: {out}");
+}
+
+#[test]
+fn net_errors_and_hostile_arguments() {
+    let e = setup("net-errors");
+    install_net(&e.k);
+    let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port().to_string();
+    assert!(e.output(&["net", "net", "127.0.0.1", &closed, "5000"]).contains("connect=14"));
+    assert!(e.output(&["net", "net", "no-such-host.invalid", "22", "20000"]).contains("connect=44"));
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let out = e.output(&["net", "netbad", &l.local_addr().unwrap().port().to_string()]);
+    assert!(
+        out.contains("ok=0 host=21 ret=21 port0=28 port_big=28 forever=28 empty=28 recv=21 send=21\n")
+            && out.contains("many=28 none=28 ptr=21 id=8 fd=8 kind=28 events=28"),
+        "{out}"
+    );
+}
+
+#[test]
+fn net_timeout_and_kill() {
+    let e = setup("net-kill");
+    install_net(&e.k);
+    let (_l, _held, port) = full_listener();
+    assert!(e.output(&["net", "net", "127.0.0.1", &port, "400"]).contains("connect=73"));
+    // Killed while connecting.
+    let (pid, _tty, _sink) = e.start(&["net", "net", "127.0.0.1", &port, "60000"]);
+    std::thread::sleep(Duration::from_millis(300));
+    let t = Instant::now();
+    e.k.kill(pid, 9);
+    assert_eq!(e.exit(pid), 137);
+    assert!(t.elapsed() < Duration::from_secs(5));
+    // Killed while waiting in poll: the peer sees the connection close.
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port().to_string();
+    let (pid, _tty, sink) = e.start(&["net", "net", "127.0.0.1", &port, "5000"]);
+    let (mut peer, _) = l.accept().unwrap();
+    sink.wait_for("writable=0");
+    e.k.kill(pid, 9);
+    assert_eq!(e.exit(pid), 137);
+    assert_eq!(peer.read(&mut [0u8; 8]).unwrap(), 0);
 }

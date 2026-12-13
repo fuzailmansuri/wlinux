@@ -3,6 +3,7 @@
 //! - [`proc`]: spawn, wait, kill, pipes, process list (`lnx_proc`)
 //! - [`tty`]: terminal size, raw/cooked mode, foreground process (`lnx_tty`)
 //! - [`gfx`]: windows and input events (`lnx_gfx`)
+//! - [`net`]: TCP connections, and a poll over them and stdio (`lnx_net`)
 //! - [`draw`]: a software canvas with lines, rects, blits and a bitmap font
 //! - [`fnmatch`]: shell-style wildcard matching
 //!
@@ -12,6 +13,7 @@
 pub mod draw;
 pub mod font;
 pub mod gfx;
+pub mod net;
 pub mod proc;
 pub mod sys;
 pub mod tty;
@@ -51,15 +53,20 @@ impl fmt::Display for Errno {
             6 => "Resource temporarily unavailable",
             8 => "Bad file descriptor",
             12 => "No child processes",
+            14 => "Connection refused",
+            15 => "Connection reset by peer",
             21 => "Bad address",
+            23 => "No route to host",
             28 => "Invalid argument",
             29 => "I/O error",
+            40 => "Network is unreachable",
             44 => "No such file or directory",
             45 => "Exec format error",
             52 => "Function not implemented",
             59 => "Not a terminal",
             63 => "Operation not permitted",
             64 => "Broken pipe",
+            73 => "Connection timed out",
             76 => "Not permitted by the sandbox",
             n => return write!(f, "error {n}"),
         };

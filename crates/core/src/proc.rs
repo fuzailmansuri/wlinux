@@ -2,11 +2,13 @@
 
 use crate::kernel::KernelInner;
 use crate::manifest::Grants;
+use crate::net::PollWaker;
 use crate::pipe::{PIPE_CAP, PipeIn, PipeOut, PipeReader, PipeWriter};
 use crate::tty::{Tty, TtyIn, TtyOut};
 use bytes::Bytes;
 use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
+use std::net::TcpStream;
 use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::Waker;
@@ -165,10 +167,11 @@ impl Wakeable for Procs {
     }
 }
 
-/// A pipe end owned by a process (lnx_proc handles).
+/// A pipe end or connection owned by a process (lnx_proc and lnx_net handles).
 pub(crate) enum Handle {
     Read(PipeReader),
     Write(PipeWriter),
+    Sock(TcpStream),
 }
 
 /// What a process's fd 0, 1 or 2 is connected to.
@@ -254,6 +257,8 @@ pub(crate) struct ProcCtx {
     pub stdio: [Stdio; 3],
     pub handles: BTreeMap<u32, Handle>,
     pub next_handle: u32,
+    /// Wakes lnx_net.poll; made on its first call.
+    pub poll_waker: Option<Arc<PollWaker>>,
     pub limits: StoreLimits,
 }
 

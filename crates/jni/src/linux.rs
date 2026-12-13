@@ -1,0 +1,289 @@
+//! The Linux machine (wlx-machine) in the app. The engine runs in an isolated
+//! process (`runLinux`); this process has its terminal window, its disk file
+//! and its way to the internet (`openLinux`, `serveLinux`). The two ends are
+//! joined by sockets that Kotlin passes over.
+
+use std::fs::{File, TryLockError};
+use std::io::{self, Read};
+use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
+use std::os::unix::fs::FileExt;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use anyhow::{Context, bail};
+use jni::EnvUnowned;
+use jni::objects::{JIntArray, JLongArray, JObject, JString};
+use jni::sys::{jboolean, jint, jlong};
+use wlx_api::{Compositor, TtyPort, TtySink, WindowId};
+use wlx_display::Display;
+use wlx_machine::remote::{Remote, serve};
+use wlx_machine::{Bundle, Disk, cable, gateway};
+
+use crate::{call, start_logging, sys};
+
+/// The terminal window of the running machine, and its console.
+struct Running {
+    window: WindowId,
+    sink: Arc<dyn TtySink>,
+    remote: Arc<Remote>,
+}
+
+static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+/// Whether Linux may connect to the home network.
+static ALLOW_LOCAL: AtomicBool = AtomicBool::new(false);
+/// How long a machine that is stopping may take.
+const STOP_TIME: Duration = Duration::from_secs(10);
+
+fn running() -> MutexGuard<'static, Option<Running>> {
+    RUNNING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Port(Arc<Remote>);
+
+impl TtyPort for Port {
+    fn input(&self, bytes: &[u8]) {
+        self.0.input(bytes);
+    }
+    fn resize(&self, cols: u16, rows: u16) {
+        self.0.resize(cols, rows);
+    }
+    /// The window was closed: Linux writes its files and ends.
+    fn close(&self) {
+        self.0.stop();
+    }
+}
+
+/// A read-only part of the APK: an uncompressed asset.
+struct Asset {
+    file: File,
+    at: u64,
+    end: u64,
+}
+
+impl Read for Asset {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = buf.len().min((self.end - self.at).try_into().unwrap_or(usize::MAX));
+        let n = self.file.read_at(&mut buf[..n], self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+
+/// Shows the machine's window. If the machine has to be started for it, also
+/// returns what its process needs: its console, its network cable and its disk.
+fn open(display: &Arc<Display>, disk: &Path, mut boot: Asset) -> anyhow::Result<(WindowId, Option<[OwnedFd; 3]>)> {
+    let deadline = Instant::now() + STOP_TIME;
+    let mut running = running();
+    while let Some(r) = &*running {
+        if display.terminal_size(r.window).is_some() {
+            display.focus(r.window);
+            return Ok((r.window, None));
+        }
+        // Its window is closed, but it has not ended yet.
+        if Instant::now() > deadline {
+            bail!("Linux is still stopping");
+        }
+        drop(running);
+        std::thread::sleep(Duration::from_millis(50));
+        running = self::running();
+    }
+
+    if !disk.exists() {
+        let mut bundle = Vec::new();
+        boot.read_to_end(&mut bundle)?;
+        let bundle = Bundle::parse(&bundle).map_err(|e| anyhow::anyhow!("{e:#}"))?;
+        Disk::create(&bundle.data_disk, disk).context("cannot create the disk")?;
+    }
+    let disk = lock_disk(disk, deadline)?;
+
+    let (net, far_end) = cable()?;
+    std::thread::Builder::new().name("linux-gateway".into()).spawn(move || {
+        if let Err(e) = gateway::run(far_end, &ALLOW_LOCAL) {
+            log::error!("Linux lost its network: {e}");
+        }
+    })?;
+    let (ours, console) = cable()?;
+    let remote = Arc::new(Remote::new(ours));
+    let (window, sink) = display.create_terminal("Terminal");
+    display.attach_tty(window, Arc::new(Port(remote.clone())));
+    *running = Some(Running { window, sink, remote });
+    Ok((window, Some([console.into(), net.into(), disk.into()])))
+}
+
+/// Opens the disk for one machine only: two would destroy its files. The lock
+/// goes with the file to the machine's process and lasts as long as it has it,
+/// also when this app was ended and started again in the meantime.
+fn lock_disk(path: &Path, deadline: Instant) -> anyhow::Result<File> {
+    let file = File::options().read(true).write(true).open(path).context("cannot open the disk")?;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(file),
+            Err(TryLockError::WouldBlock) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(e).context("the disk is in use"),
+        }
+    }
+}
+
+/// Deletes the disk. False if Linux is using it.
+fn reset(path: &Path) -> anyhow::Result<bool> {
+    let running = running();
+    if running.is_some() {
+        return Ok(false);
+    }
+    if path.exists() {
+        let _file = lock_disk(path, Instant::now())?;
+        std::fs::remove_file(path)?;
+    }
+    Ok(true)
+}
+
+/// # Safety
+/// `fd` is open, at least until this returns.
+unsafe fn asset(fd: RawFd, start: jlong, len: jlong) -> io::Result<Asset> {
+    // SAFETY: as above.
+    let file = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned()?.into();
+    let (at, len) = (start.max(0) as u64, len.max(0) as u64);
+    Ok(Asset { file, at, end: at.saturating_add(len) })
+}
+
+// ---------------------------------------------------------------- in the app
+
+/// `[window]`, or `[window, console, net, disk]` (file descriptors that the
+/// caller owns) when the machine must be started; null if it cannot be.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_openLinux<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    disk: JString<'a>,
+    boot_fd: jint,
+    boot_start: jlong,
+    boot_len: jlong,
+) -> JIntArray<'a> {
+    call(&mut env, |env| {
+        let disk = disk.try_to_string(env)?;
+        let Some(s) = sys() else { return Ok(JIntArray::default()) };
+        // SAFETY: Kotlin keeps the descriptor open during this call.
+        let boot = unsafe { asset(boot_fd, boot_start, boot_len) };
+        let opened = boot.map_err(Into::into).and_then(|boot| open(&s.display, Path::new(&disk), boot));
+        let mut out = Vec::new();
+        match opened {
+            Ok((window, fds)) => {
+                out.push(window as jint);
+                out.extend(fds.into_iter().flatten().map(|fd| fd.into_raw_fd()));
+            }
+            Err(e) => {
+                log::error!("cannot open Linux: {e:#}");
+                return Ok(JIntArray::default());
+            }
+        }
+        let array = env.new_int_array(out.len())?;
+        array.set_region(env, 0, &out)?;
+        Ok(array)
+    })
+}
+
+/// Shows the machine's output in its window until the machine ends.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_serveLinux<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) {
+    call(&mut env, |_| {
+        let Some((sink, remote)) = running().as_ref().map(|r| (r.sink.clone(), r.remote.clone())) else {
+            return Ok(());
+        };
+        let reason = remote.wait(|bytes| sink.output(bytes));
+        *running() = None;
+        let reason = reason.unwrap_or_else(|| "Linux stopped unexpectedly".into());
+        if reason.is_empty() {
+            sink.hangup();
+        } else {
+            // The window stays, so that the reason can be read.
+            log::error!("{reason}");
+            let reason = reason.replace('\n', "\r\n");
+            sink.output(format!("\r\n\x1b[0;1m[{reason}. Close this window, then open Terminal again.]\x1b[0m").as_bytes());
+        }
+        Ok(())
+    })
+}
+
+/// Linux writes its files to the disk now, in case Android ends the app.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_syncLinux<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) {
+    call(&mut env, |_| {
+        if let Some(r) = &*running() {
+            r.remote.sync();
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_setLinuxLocalNetwork<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    allow: jboolean,
+) {
+    call(&mut env, |_| {
+        ALLOW_LOCAL.store(allow, Relaxed);
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_resetLinux<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    disk: JString<'a>,
+) -> jboolean {
+    call(&mut env, |env| {
+        let disk = disk.try_to_string(env)?;
+        Ok(reset(Path::new(&disk)).unwrap_or_else(|e| {
+            log::warn!("reset Linux: {e:#}");
+            false
+        }))
+    })
+}
+
+// ---------------------------------------------------------------- in the isolated process
+
+/// Runs the machine until it ends. `fds`: console, net, disk, and the APK three
+/// times, for which `ranges` has the start and length of the kernel, the boot
+/// files and the system disk.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_runLinux<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    fds: JIntArray<'a>,
+    ranges: JLongArray<'a>,
+    memory_mib: jint,
+) {
+    call(&mut env, |env| {
+        start_logging();
+        let (mut fd, mut range) = ([0; 6], [0; 6]);
+        fds.get_region(env, 0, &mut fd)?;
+        ranges.get_region(env, 0, &mut range)?;
+        // SAFETY: Kotlin detached them, so they are ours.
+        let [console, net, disk, kernel, boot, system] = fd.map(|fd| unsafe { OwnedFd::from_raw_fd(fd) });
+        let part = |fd: &OwnedFd, i: usize| unsafe { asset(fd.as_raw_fd(), range[2 * i], range[2 * i + 1]) };
+        let start = || -> anyhow::Result<()> {
+            let (kernel, mut boot, system) = (part(&kernel, 0)?, part(&boot, 1)?, part(&system, 2)?);
+            let mut bundle = Vec::new();
+            boot.read_to_end(&mut bundle)?;
+            let disks = vec![
+                Disk::part(system.file, system.at, system.end - system.at),
+                Disk::new(disk.into(), false)?,
+            ];
+            // The kernel's code needs more stack than a Java thread has.
+            let machine = std::thread::Builder::new().name("linux".into()).stack_size(4 << 20).spawn(move || {
+                serve(console.into(), kernel, &bundle, disks, net.into(), memory_mib.max(0) as u32);
+            })?;
+            machine.join().map_err(|_| anyhow::anyhow!("the machine's thread panicked"))
+        };
+        if let Err(e) = start() {
+            log::error!("Linux failed: {e:#}");
+        }
+        Ok(())
+    })
+}

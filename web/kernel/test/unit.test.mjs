@@ -116,6 +116,7 @@ test('module checks', async () => {
   assert.throws(() => checkModule(enc.encode('not wasm')), /not a WebAssembly module/);
   assert.throws(() => checkModule(tinyModule().subarray(0, 30)), /invalid WebAssembly module/);
   assert.throws(() => checkModule(tinyModule([0, 1], ['env'])), /unknown module "env"/);
+  assert.throws(() => checkModule(tinyModule([0, 1], ['lnx_net'])), /only the Android version/);
   const ok = checkModule(tinyModule([0, 1], ['lnx_gfx', 'wasi_snapshot_preview1']));
   assert.ok(ok.importsGfx && ok.manifest === undefined);
 

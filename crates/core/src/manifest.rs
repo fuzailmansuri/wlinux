@@ -44,6 +44,9 @@ pub struct Grants {
     pub proc: bool,
     #[serde(default)]
     pub system: bool,
+    /// TCP connections to any host (lnx_net).
+    #[serde(default)]
+    pub net: bool,
     #[serde(default)]
     pub fs: Vec<FsGrant>,
 }
@@ -145,7 +148,7 @@ impl Manifest {
 
 impl Grants {
     /// Rule 3: what a module without a manifest gets: /home/user rw and
-    /// gfx (it only draws into its own windows); no proc, no system.
+    /// gfx (it only draws into its own windows); no proc, no system, no net.
     pub fn unknown_module() -> Grants {
         Grants {
             gfx: true,
@@ -196,7 +199,13 @@ impl Grants {
         if system {
             fs.retain(|g| g.path != "/");
         }
-        Grants { gfx: self.gfx && parent.gfx, proc: self.proc && parent.proc, system, fs }
+        Grants {
+            gfx: self.gfx && parent.gfx,
+            proc: self.proc && parent.proc,
+            system,
+            net: self.net && parent.net,
+            fs,
+        }
     }
 }
 
@@ -227,7 +236,7 @@ pub(crate) fn check_module(wasm: &[u8]) -> Result<ModuleInfo, String> {
             Payload::ImportSection(r) => {
                 for import in r.into_imports() {
                     match import.map_err(bad)?.module {
-                        "wasi_snapshot_preview1" | "lnx_proc" | "lnx_tty" => {}
+                        "wasi_snapshot_preview1" | "lnx_proc" | "lnx_tty" | "lnx_net" => {}
                         "lnx_gfx" => imports_gfx = true,
                         m => {
                             return Err(format!(
@@ -355,10 +364,12 @@ mod tests {
             proc: true,
             gfx: true,
             system: true,
+            net: true,
             fs: vec![rw("/home/user"), rw("/tmp")],
         };
         let g = child.intersect(&parent);
-        assert!(g.proc && !g.gfx && !g.system);
+        assert!(g.proc && !g.gfx && !g.system && !g.net);
+        assert!(child.intersect(&child).net && !parent.intersect(&child).net);
         assert_eq!(g.mode_for("/home/user/a"), Some(FsMode::Ro));
         assert_eq!(g.mode_for("/home/user/docs/a"), Some(FsMode::Rw));
         assert_eq!(g.mode_for("/tmp"), None);
