@@ -275,6 +275,14 @@ Steps:
      tried on a real phone.
    - The `ssh` app is left out of the APK for now (its source stays).
 4. Get apps, shared folder, backup and reset, copy/paste and text size.
+   - Shared folder done 2026-12-13: `~/Files` in Linux is the Files app's folder
+     (`crates/machine/src/files.rs`, 9P over the network cable, served outside the
+     sandbox). Checked on the emulator with Files and Paint, and on the laptop with
+     git. 10-20 MB/s. Links cannot be made there (`npm install` and Python's `venv`
+     need them: keep such projects in Linux's own home folder), and Linux leaves
+     512 MB free on the phone.
+   - Reset done (in Settings).
+   - Seen: Linux's clock shows UTC, not the phone's time zone.
 5. Limits, licences, signing, Android developer verification, release.
 
 Not in v0.1: graphical Linux apps, sound, Debian, opening a Linux web server in the

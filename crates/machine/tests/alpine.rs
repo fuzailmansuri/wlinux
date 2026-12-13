@@ -38,13 +38,14 @@ impl Machine {
         }
         let system = File::open(files().join("alpine.erofs")).unwrap();
         let size = system.metadata().unwrap().len();
-        let data = File::options().read(true).write(true).open(data).unwrap();
-        let disks = vec![Disk::part(system, 0, size), Disk::new(data, false).unwrap()];
+        let disk = File::options().read(true).write(true).open(data).unwrap();
+        let disks = vec![Disk::part(system, 0, size), Disk::new(disk, false).unwrap()];
 
         let (net, far_end) = cable().unwrap();
         let allow_local = Arc::new(AtomicBool::new(false));
-        let allow = allow_local.clone();
-        std::thread::spawn(move || gateway::run(far_end, &allow).unwrap());
+        let (allow, files) = (allow_local.clone(), data.with_file_name("shared"));
+        let _ = std::fs::create_dir(&files); // there already after the first start
+        std::thread::spawn(move || gateway::run(far_end, &allow, Some(&files)).unwrap());
         let (ours, console) = cable().unwrap();
         LazyLock::force(&KERNEL);
         let thread = std::thread::Builder::new().stack_size(4 << 20);
@@ -169,6 +170,53 @@ fn local_addresses_are_refused_unless_allowed() {
     // The gateway's own addresses lead nowhere.
     let out = m.shell("wget http://10.0.2.2; wget http://10.0.2.3");
     assert_eq!(out.matches("Connection refused").count(), 2, "{out}");
+    m.power_off();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel"]
+fn the_folder_is_shared_both_ways_and_nothing_else_is() {
+    let (dir, data) = data_disk("shared");
+    let shared = dir.join("shared");
+    std::fs::create_dir(&shared).unwrap();
+    std::fs::write(dir.join("secret"), "the app's own").unwrap();
+    std::fs::write(shared.join("from phone.txt"), "hello Linux").unwrap();
+    // A link that a .wasm app may have left there.
+    std::os::unix::fs::symlink("../secret", shared.join("way-out")).unwrap();
+
+    let m = Machine::boot(&data);
+    let out = m.shell("cat ~/Files/'from phone.txt'; ls -ld ~/Files; stat -c '%U %a' ~/Files/*.txt");
+    assert!(out.contains("hello Linux") && out.contains("user 6"), "{out}");
+
+    // Files, folders, programs, big files, renaming and deleting.
+    let out = m.shell(
+        "cd ~/Files && mkdir -p a/b && echo one > a/b/1 && mv a c && echo two >> c/b/1 && cat c/b/1 && \\
+         printf '#!/bin/sh\\necho it-runs' > run.sh && chmod +x run.sh && ./run.sh && \\
+         head -c 20000000 /dev/urandom > big && sha256sum big && rm -r c && ls; cd",
+    );
+    assert!(out.contains("one\r\ntwo") && out.contains("it-runs\r\n"), "{out}");
+    let big = std::fs::read(shared.join("big")).unwrap();
+    assert_eq!(big.len(), 20_000_000);
+    let sum = std::process::Command::new("sha256sum").arg(shared.join("big")).output().unwrap().stdout;
+    assert!(out.contains(std::str::from_utf8(&sum[..64]).unwrap()), "{out}");
+    assert!(!shared.join("c").exists() && !shared.join("a").exists());
+
+    // What the phone changes, Linux sees.
+    std::fs::write(shared.join("from phone.txt"), "changed").unwrap();
+    std::fs::write(shared.join("new.txt"), "a new one").unwrap();
+    let out = m.shell("cat ~/Files/*.txt");
+    assert!(out.contains("changed") && out.contains("a new one"), "{out}");
+
+    // No way out, also not for root.
+    let out = m.shell("sudo cat ~/Files/way-out ~/Files/../secret; sudo ln -s /etc ~/Files/link; sudo ln ~/Files/big ~/big2");
+    assert!(!out.contains("the app's own"), "{out}");
+    assert!(std::fs::symlink_metadata(shared.join("link")).is_err(), "{out}");
+
+    // It is there again after a restart.
+    m.power_off();
+    let m = Machine::boot(&data);
+    assert!(m.shell("cat ~/Files/new.txt").contains("a new one"));
     m.power_off();
     std::fs::remove_dir_all(&dir).unwrap();
 }

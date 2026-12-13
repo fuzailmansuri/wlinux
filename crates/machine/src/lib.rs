@@ -12,6 +12,7 @@
 //! passes is checked.
 
 mod disk;
+mod files;
 pub mod gateway;
 mod jit;
 mod net;

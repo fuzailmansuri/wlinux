@@ -7,7 +7,7 @@ use std::fs::{File, TryLockError};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::FileExt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
@@ -73,7 +73,8 @@ impl Read for Asset {
 
 /// Shows the machine's window. If the machine has to be started for it, also
 /// returns what its process needs: its console, its network cable and its disk.
-fn open(display: &Arc<Display>, disk: &Path, mut boot: Asset) -> anyhow::Result<(WindowId, Option<[OwnedFd; 3]>)> {
+/// The folder `files` is shared with Linux.
+fn open(display: &Arc<Display>, disk: &Path, files: PathBuf, mut boot: Asset) -> anyhow::Result<(WindowId, Option<[OwnedFd; 3]>)> {
     let deadline = Instant::now() + STOP_TIME;
     let mut running = running();
     while let Some(r) = &*running {
@@ -100,7 +101,7 @@ fn open(display: &Arc<Display>, disk: &Path, mut boot: Asset) -> anyhow::Result<
 
     let (net, far_end) = cable()?;
     std::thread::Builder::new().name("linux-gateway".into()).spawn(move || {
-        if let Err(e) = gateway::run(far_end, &ALLOW_LOCAL) {
+        if let Err(e) = gateway::run(far_end, &ALLOW_LOCAL, Some(&files)) {
             log::error!("Linux lost its network: {e}");
         }
     })?;
@@ -159,16 +160,17 @@ pub extern "system" fn Java_org_wlinux_app_Native_openLinux<'a>(
     mut env: EnvUnowned<'a>,
     _this: JObject<'a>,
     disk: JString<'a>,
+    files: JString<'a>,
     boot_fd: jint,
     boot_start: jlong,
     boot_len: jlong,
 ) -> JIntArray<'a> {
     call(&mut env, |env| {
-        let disk = disk.try_to_string(env)?;
+        let (disk, files) = (disk.try_to_string(env)?, files.try_to_string(env)?);
         let Some(s) = sys() else { return Ok(JIntArray::default()) };
         // SAFETY: Kotlin keeps the descriptor open during this call.
         let boot = unsafe { asset(boot_fd, boot_start, boot_len) };
-        let opened = boot.map_err(Into::into).and_then(|boot| open(&s.display, Path::new(&disk), boot));
+        let opened = boot.map_err(Into::into).and_then(|boot| open(&s.display, Path::new(&disk), files.into(), boot));
         let mut out = Vec::new();
         match opened {
             Ok((window, fds)) => {

@@ -21,7 +21,8 @@ import org.wlinux.app.Native
 /**
  * The Linux machine: Alpine Linux in one terminal window. Its processor runs in
  * [MachineService], an isolated process that can open no file and no network
- * connection: it has only the sockets and the disk passed to it here.
+ * connection: it has only the sockets and the disk passed to it here. Linux sees
+ * the Files app's folder as ~/Files.
  */
 object Machine {
     /** The APK's parts of the machine (build.gradle.kts, LinuxAssets). */
@@ -60,7 +61,7 @@ object Machine {
     fun open(context: Context): Int {
         Native.setLinuxLocalNetwork(localNetwork(context))
         val opened = context.assets.openFd(BOOT).use {
-            Native.openLinux(disk(context), it.parcelFileDescriptor.fd, it.startOffset, it.length)
+            Native.openLinux(disk(context), Rootfs.home(context).path, it.parcelFileDescriptor.fd, it.startOffset, it.length)
         } ?: return -1
         if (opened.size > 1) start(context, ArrayList(opened.drop(1).map(ParcelFileDescriptor::adoptFd)))
         return opened[0]

@@ -96,11 +96,12 @@ object Native {
     // ------------------------------------------------ the Linux machine (runtime/Machine.kt)
     // Only on 64-bit phones: elsewhere these throw UnsatisfiedLinkError.
 
-    /** Shows the window of the machine whose disk file is [disk]. The boot files are
+    /** Shows the window of the machine whose disk file is [disk], and which shares the
+     *  folder [files]. The boot files are
      *  [bootLen] bytes at [bootStart] of [bootFd]. Returns `[window id]` if it was running,
      *  `[window id, console, net, disk]` (file descriptors, now the caller's) if it must be
      *  started: pass them to [runLinux], then call [serveLinux]. Null on failure. Blocks. */
-    external fun openLinux(disk: String, bootFd: Int, bootStart: Long, bootLen: Long): IntArray?
+    external fun openLinux(disk: String, files: String, bootFd: Int, bootStart: Long, bootLen: Long): IntArray?
 
     /** Shows what the machine writes until it ends. Blocks. */
     external fun serveLinux()

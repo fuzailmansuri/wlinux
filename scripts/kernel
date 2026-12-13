@@ -7,6 +7,9 @@
 
   WASM_OPT=/path/to/wasm-opt scripts/kernel
 
+Without WASM_OPT it only writes boot.wasm again, which also has our own
+crates/machine/guest-files.sh.
+
 Both come from a pinned unkernel release and are checked against the hashes
 below. They are separate programs under their own licences (the kernel:
 GPL-2.0) and are never committed to this repository.
@@ -85,25 +88,45 @@ def add_stacks(b):
     return out
 
 
+def archive(path, data):
+    """A cpio archive with one file, which Linux unpacks on top of its own."""
+    out = b""
+    for name, mode, data in [(path, 0o100644, data), ("TRAILER!!!", 0, b"")]:
+        fields = [0, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0]
+        head = b"070701" + b"".join(b"%08x" % f for f in fields) + name.encode() + b"\0"
+        out += head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
+    return out
+
+
 def boot_files(b):
     """The sections with the kernel's data, without its code: a small module."""
     out, at = bytearray(b[:8]), 8
     while at < len(b):
         size, start = read_leb(b, at + 1)
-        section, at = b[at:start + size], start + size
-        if section[0] == 0 and b"unkernel." in section[:24]:
-            out += section
+        section, at = b[at], start + size
+        if section == 0:
+            length, name = read_leb(b, start)
+            name, data = b[name:name + length], b[name + length:at]
+            if name == b"unkernel.initrd":
+                script = (ROOT / "crates/machine/guest-files.sh").read_bytes()
+                data += bytes(-len(data) % 4) + archive("kw/layer/etc/profile.d/wlinux-files.sh", script)
+            if name.startswith(b"unkernel."):
+                body = leb(length) + name + data
+                out += b"\0" + leb(len(body)) + body
     return out
 
 
 def main():
     wasm_opt = os.environ.get("WASM_OPT")
-    if not wasm_opt:
+    if not wasm_opt and not (OUT / "kernel.wasm").exists():
         sys.exit(__doc__)
     OUT.mkdir(parents=True, exist_ok=True)
     fetch("alpine.erofs", FILES["alpine.erofs"])
     kernel = gzip.decompress(fetch("unkernel-up.wasm.gz", FILES["unkernel-up.wasm.gz"]))
     (OUT / "boot.wasm").write_bytes(boot_files(kernel))
+    if not wasm_opt:
+        print("written: boot.wasm")
+        return
     (OUT / "stacks.wasm").write_bytes(add_stacks(kernel))
     # kw_run, the CPU emulator's loop, never sleeps; Asyncify only cannot tell,
     # and would make it about 20% slower.

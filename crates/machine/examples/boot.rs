@@ -59,7 +59,7 @@ fn main() -> Result<()> {
 
     let (net, far_end) = cable()?;
     std::thread::spawn(move || {
-        if let Err(e) = gateway::run(far_end, &AtomicBool::new(false)) {
+        if let Err(e) = gateway::run(far_end, &AtomicBool::new(false), None) {
             eprintln!("[boot] the network failed: {e}");
         }
     });

@@ -230,6 +230,21 @@ detaches its `SurfaceView`; it declares `configChanges` for orientation,
 screen size, layout and density so rotation does not recreate it. Leaving
 `DisplayActivity` (Back/Home) never stops apps.
 
+## The Linux machine (crates/machine)
+
+The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm module.
+
+- `MachineService`, an isolated process, runs the kernel (`Native.runLinux`). It can open
+  no file and no connection: it has a console socket, a network cable (a socket with
+  Ethernet frames), the disk file and the APK's read-only parts.
+- The app's process has the rest (`Native.openLinux`, `serveLinux`): the window, and the
+  far end of the cable, `gateway.rs`. It makes Linux's internet connections, refuses the
+  home network unless Settings allows it, and always refuses the phone itself.
+- `files.rs` serves /home/user (the Files app) to Linux as `~/Files`, at 10.0.2.2:564.
+  Every path is opened from that folder one name at a time and never through a link.
+- What comes out of the isolated process is hostile input to all of these.
+- `scripts/kernel` fetches the kernel and Alpine into target/machine; Gradle packs them.
+
 ## Licences
 
 Third-party notices ship in the APK as `assets/licenses.txt` (B5's assets

@@ -109,7 +109,7 @@ private fun SettingsMain(
         AlertDialog(
             onDismissRequest = { resetting = false },
             title = { Text("Reset Linux?") },
-            text = { Text("Everything in Linux is deleted: the programs you installed and your files there. This cannot be undone.") },
+            text = { Text("Everything in Linux is deleted: the programs you installed and your files there. This cannot be undone. What is in the Files app stays.") },
             confirmButton = {
                 TextButton({
                     resetting = false

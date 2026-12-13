@@ -20,5 +20,5 @@ wasmtime.workspace = true
 wasmparser = { version = "0.263", default-features = false, features = ["std"] }
 flate2 = "1"
 getrandom = { version = "0.3", features = ["std"] }
-rustix = { version = "1", features = ["event", "net"] }
+rustix = { version = "1", features = ["event", "fs", "net"] }
 smoltcp = { version = "0.14", default-features = false, features = ["std", "auto-icmp-echo-reply", "medium-ethernet", "proto-ipv4", "proto-dhcpv4", "socket-tcp", "socket-tcp-pause-synack", "socket-udp"] }

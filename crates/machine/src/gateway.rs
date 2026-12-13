@@ -5,13 +5,14 @@
 //! Linux uses the phone's connection, and it refuses addresses on the local
 //! network. It runs outside the sandbox and treats each frame as hostile.
 //!
-//!   10.0.2.2   router and DHCP server
+//!   10.0.2.2   router and DHCP server, and the shared folder ([`crate::files`])
 //!   10.0.2.3   DNS server: IPv4 addresses only, asked through the system
 //!   10.0.2.15  Linux
 //!
 //! Not offered: IPv6, UDP other than DHCP and DNS, ping beyond the router, and
 //! connections from outside to Linux.
 
+use crate::files::{self, Folder};
 use crate::net::{GUEST_MAC, MAX_FRAME};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use smoltcp::iface::{Config, Interface, SocketHandle, SocketSet};
@@ -26,6 +27,7 @@ use std::collections::VecDeque;
 use std::io::{self, ErrorKind, Read, Write};
 use std::net::{Ipv4Addr, Shutdown, SocketAddr, SocketAddrV4, TcpStream, ToSocketAddrs};
 use std::os::unix::net::UnixDatagram;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -36,6 +38,8 @@ const DNS: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 3);
 const GUEST: Ipv4Addr = Ipv4Addr::new(10, 0, 2, 15);
 const MASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const ROUTER_MAC: [u8; 6] = [2, 0, 0, 0, 2, 2];
+
+const FILES: SocketAddrV4 = SocketAddrV4::new(ROUTER, files::PORT);
 
 const MAX_CONNECTIONS: usize = 128;
 const MAX_LOOKUPS: usize = 32;
@@ -159,17 +163,19 @@ struct Gateway<'a> {
     /// Helpers write a byte to the second when they have sent an event.
     wake: (UnixDatagram, Arc<UnixDatagram>),
     allow_local: &'a AtomicBool,
+    folder: Option<Folder>,
     start: std::time::Instant,
 }
 
 /// Serves the machine at the other end of `cable` until that end closes.
-/// `allow_local` opens the local network to new connections.
-pub fn run(cable: UnixDatagram, allow_local: &AtomicBool) -> io::Result<()> {
-    Gateway::new(cable, allow_local)?.serve()
+/// `allow_local` opens the local network to new connections, and `folder` is
+/// shared with Linux, to read and write.
+pub fn run(cable: UnixDatagram, allow_local: &AtomicBool, folder: Option<&Path>) -> io::Result<()> {
+    Gateway::new(cable, allow_local, folder.map(Folder::new))?.serve()
 }
 
 impl<'a> Gateway<'a> {
-    fn new(socket: UnixDatagram, allow_local: &'a AtomicBool) -> io::Result<Self> {
+    fn new(socket: UnixDatagram, allow_local: &'a AtomicBool, folder: Option<Folder>) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let mut cable = Cable { socket, received: None, to_send: VecDeque::new() };
         let mut config = Config::new(EthernetAddress(ROUTER_MAC).into());
@@ -209,6 +215,7 @@ impl<'a> Gateway<'a> {
             events: channel(),
             wake: (wake.0, Arc::new(wake.1)),
             allow_local,
+            folder,
             start: std::time::Instant::now(),
         })
     }
@@ -324,7 +331,8 @@ impl<'a> Gateway<'a> {
     /// the address is refused, which smoltcp does when no socket listens.
     fn open(&mut self, guest_port: u16, to: SocketAddrV4) -> Result<Option<SocketHandle>, Full> {
         let known = self.connections.iter().any(|c| c.guest_port == guest_port && c.to == to);
-        if known || !allowed(*to.ip(), self.allow_local.load(Relaxed)) || to.port() == 0 {
+        let folder = self.folder.is_some() && to == FILES;
+        if known || !(folder || allowed(*to.ip(), self.allow_local.load(Relaxed))) || to.port() == 0 {
             return Ok(None);
         }
         if self.connections.len() >= MAX_CONNECTIONS {
@@ -351,6 +359,11 @@ impl<'a> Gateway<'a> {
     }
 
     fn connect(&self, id: u64, to: SocketAddrV4) -> bool {
+        if let (Some(folder), FILES) = (self.folder.clone(), to) {
+            return self.helper(move || {
+                Event::Connected(id, folder.connect().and_then(|s| s.set_nonblocking(true).map(|()| s)))
+            });
+        }
         let allow_local = self.allow_local.load(Relaxed);
         self.helper(move || {
             let stream = TcpStream::connect_timeout(&SocketAddr::V4(to), CONNECT_TIMEOUT).and_then(|s| {
