@@ -256,6 +256,9 @@ The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm modul
   home network unless Settings allows it, and always refuses the phone itself.
 - `files.rs` serves /home/user (the Files app) to Linux as `~/Files`, at 10.0.2.2:564.
   Every path is opened from that folder one name at a time and never through a link.
+- "Get apps" (`LinuxApps`, `GetAppsScreen`): Linux calls 10.0.2.2:565 and waits
+  (`guest-login.sh`); each call carries out one `apk` command of the app's and returns
+  what it prints (`apps.rs`, `Native.linuxApk`). The app never types into the terminal.
 - What comes out of the isolated process is hostile input to all of these.
 - `scripts/kernel` fetches the kernel and Alpine into target/machine; Gradle packs them.
 

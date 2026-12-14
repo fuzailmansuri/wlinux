@@ -8,7 +8,7 @@
   WASM_OPT=/path/to/wasm-opt scripts/kernel
 
 Without WASM_OPT it only writes boot.wasm again, which also has our own
-crates/machine/guest-files.sh.
+crates/machine/guest-login.sh.
 
 Both come from a pinned unkernel release and are checked against the hashes
 below. They are separate programs under their own licences (the kernel:
@@ -108,8 +108,8 @@ def boot_files(b):
             length, name = read_leb(b, start)
             name, data = b[name:name + length], b[name + length:at]
             if name == b"unkernel.initrd":
-                script = (ROOT / "crates/machine/guest-files.sh").read_bytes()
-                data += bytes(-len(data) % 4) + archive("kw/layer/etc/profile.d/wlinux-files.sh", script)
+                script = (ROOT / "crates/machine/guest-login.sh").read_bytes()
+                data += bytes(-len(data) % 4) + archive("kw/layer/etc/profile.d/wlinux.sh", script)
             if name.startswith(b"unkernel."):
                 body = leb(length) + name + data
                 out += b"\0" + leb(len(body)) + body

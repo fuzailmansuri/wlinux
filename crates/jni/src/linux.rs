@@ -19,7 +19,7 @@ use jni::sys::{jboolean, jint, jlong};
 use wlx_api::{Compositor, TtyPort, TtySink, WindowId};
 use wlx_display::Display;
 use wlx_machine::remote::{Remote, serve};
-use wlx_machine::{Bundle, Disk, cable, gateway};
+use wlx_machine::{Apps, Bundle, Disk, cable, gateway};
 
 use crate::{call, start_logging, sys};
 
@@ -33,6 +33,10 @@ struct Running {
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 /// Whether Linux may connect to the home network.
 static ALLOW_LOCAL: AtomicBool = AtomicBool::new(false);
+/// Linux's calls for what to install.
+static APPS: Apps = Apps::new();
+/// How long a machine that is starting may take until it calls.
+const START_TIME: Duration = Duration::from_secs(60);
 /// How long a machine that is stopping may take.
 const STOP_TIME: Duration = Duration::from_secs(10);
 
@@ -99,9 +103,10 @@ fn open(display: &Arc<Display>, disk: &Path, files: PathBuf, mut boot: Asset) ->
     }
     let disk = lock_disk(disk, deadline)?;
 
+    APPS.clear();
     let (net, far_end) = cable()?;
     std::thread::Builder::new().name("linux-gateway".into()).spawn(move || {
-        if let Err(e) = gateway::run(far_end, &ALLOW_LOCAL, Some(&files)) {
+        if let Err(e) = gateway::run(far_end, &ALLOW_LOCAL, Some(&files), Some(&APPS)) {
             log::error!("Linux lost its network: {e}");
         }
     })?;
@@ -208,6 +213,13 @@ pub extern "system" fn Java_org_wlinux_app_Native_serveLinux<'a>(mut env: EnvUno
         }
         Ok(())
     })
+}
+
+/// A socket for one apk command (wlx_machine::Apps), the caller's from now on; -1 if
+/// Linux does not answer.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_linuxApk<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) -> jint {
+    call(&mut env, |_| Ok(APPS.wait(START_TIME).map_or(-1, |s| s.into_raw_fd())))
 }
 
 /// Linux writes its files to the disk now, in case Android ends the app.

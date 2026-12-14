@@ -4,6 +4,7 @@
 //!   scripts/build cargo test --release -p wlx-machine -- --ignored
 
 use std::fs::File;
+use std::io::{Read, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -11,14 +12,14 @@ use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use wasmtime::Module;
-use wlx_machine::{Bundle, Disk, cable, engine, gateway, remote};
+use wlx_machine::{Apps, Bundle, Disk, cable, engine, gateway, remote};
 
 /// The compiled kernel, as it is in the APK.
 static KERNEL: LazyLock<Vec<u8>> = LazyLock::new(|| {
     let wasm = std::fs::read(files().join("kernel.wasm")).expect("run scripts/kernel first");
     let code = Module::new(&engine().unwrap(), &wasm).unwrap().serialize().unwrap();
     let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
-    std::io::Write::write_all(&mut gz, &code).unwrap();
+    gz.write_all(&code).unwrap();
     gz.finish().unwrap()
 });
 
@@ -28,6 +29,7 @@ struct Machine {
     output: Receiver<Vec<u8>>,
     reason: std::thread::JoinHandle<Option<String>>,
     allow_local: Arc<AtomicBool>,
+    apps: Arc<Apps>,
 }
 
 impl Machine {
@@ -45,7 +47,9 @@ impl Machine {
         let allow_local = Arc::new(AtomicBool::new(false));
         let (allow, files) = (allow_local.clone(), data.with_file_name("shared"));
         let _ = std::fs::create_dir(&files); // there already after the first start
-        std::thread::spawn(move || gateway::run(far_end, &allow, Some(&files)).unwrap());
+        let apps = Arc::new(Apps::new());
+        let calls = apps.clone();
+        std::thread::spawn(move || gateway::run(far_end, &allow, Some(&files), Some(&calls)).unwrap());
         let (ours, console) = cable().unwrap();
         LazyLock::force(&KERNEL);
         let thread = std::thread::Builder::new().stack_size(4 << 20);
@@ -56,7 +60,7 @@ impl Machine {
         let (send, output) = channel();
         let r = remote.clone();
         let reason = std::thread::spawn(move || r.wait(|b| drop(send.send(b.to_vec()))));
-        let machine = Machine { remote, output, reason, allow_local };
+        let machine = Machine { remote, output, reason, allow_local, apps };
         machine.wait_for("⇒");
         machine
     }
@@ -81,6 +85,17 @@ impl Machine {
         // The quotes keep the echoed command line from matching.
         self.remote.input(format!("{command}; echo do''ne\n").as_bytes());
         self.wait_for("done")
+    }
+
+    /// An apk command from the app. What it prints, and its exit status.
+    fn apk(&self, args: &str) -> (String, i32) {
+        let mut call = self.apps.wait(Duration::from_secs(30)).expect("Linux calls");
+        call.write_all(format!("{args}\n").as_bytes()).unwrap();
+        let mut out = String::new();
+        call.read_to_string(&mut out).unwrap();
+        let (_, status) = out.trim_end().rsplit_once("end ").expect(&out);
+        let status = status.parse().unwrap();
+        (out, status)
     }
 
     fn ended(self) -> Option<String> {
@@ -217,6 +232,31 @@ fn the_folder_is_shared_both_ways_and_nothing_else_is() {
     m.power_off();
     let m = Machine::boot(&data);
     assert!(m.shell("cat ~/Files/new.txt").contains("a new one"));
+    m.power_off();
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel and the internet"]
+fn the_app_installs_and_removes_programs() {
+    let (dir, data) = data_disk("apps");
+    let m = Machine::boot(&data);
+    assert_eq!(m.apk("info -e nano").1, 1);
+    let (out, status) = m.apk("add nano");
+    assert!(status == 0 && out.contains("Installing nano"), "{out}");
+    assert!(m.shell("nano --version").contains("GNU nano"));
+    let (out, status) = m.apk("add no-such-program");
+    assert!(status != 0 && out.contains("ERROR"), "{out}");
+
+    // Still there after a restart; leaving the shell does not end the helper.
+    m.power_off();
+    let m = Machine::boot(&data);
+    m.remote.input(b"exit\n");
+    m.wait_for("⇒");
+    let (out, status) = m.apk("info -e nano vim");
+    assert!(out.contains("nano\n") && !out.contains("vim") && status != 0, "{out}");
+    assert_eq!(m.apk("del nano").1, 0);
+    assert!(m.shell("command -v nano || echo none").contains("none\r\n"));
     m.power_off();
     std::fs::remove_dir_all(&dir).unwrap();
 }

@@ -30,9 +30,9 @@ import org.wlinux.app.Native
 import org.wlinux.app.runtime.WlinuxService
 import org.wlinux.app.ui.theme.WlinuxTheme
 
-/** The launcher: home screen, app grid, task switcher, settings, files and sideloading. */
+/** The launcher: home screen, app grid, task switcher, settings, files, Linux programs and sideloading. */
 class HomeActivity : ComponentActivity() {
-    private enum class Screen { HOME, SETTINGS, FILES }
+    private enum class Screen { HOME, SETTINGS, FILES, GET_APPS }
 
     private var resumes by mutableIntStateOf(0)
     private var sideload by mutableStateOf<Uri?>(null)
@@ -50,7 +50,7 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, FILES, SETTINGS)
+        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, GET_APPS, FILES, SETTINGS)
         if (savedInstanceState == null) {
             sideload = viewedPackage(intent)
             openedToSideload = sideload != null
@@ -122,6 +122,11 @@ class HomeActivity : ComponentActivity() {
                 onAppsChanged = { reloads++ },
             )
             screen == Screen.FILES -> FilesScreen(onBack = { screen = Screen.HOME })
+            screen == Screen.GET_APPS -> GetAppsScreen(
+                resumes,
+                onBack = { screen = Screen.HOME },
+                onTerminal = { startActivity(DisplayActivity.terminal(this)) },
+            )
             else -> HomeScreen(
                 apps,
                 desktop,
@@ -130,6 +135,7 @@ class HomeActivity : ComponentActivity() {
                 onOpen = { tile ->
                     when (tile.id) {
                         TERMINAL -> startActivity(DisplayActivity.terminal(this))
+                        GET_APPS -> screen = Screen.GET_APPS
                         FILES -> screen = Screen.FILES
                         SETTINGS -> screen = Screen.SETTINGS
                         else -> startActivity(DisplayActivity.launch(this, tile.id))

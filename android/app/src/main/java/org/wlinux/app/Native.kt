@@ -130,6 +130,11 @@ object Native {
     /** Shows what the machine writes until it ends. Blocks. */
     external fun serveLinux()
 
+    /** A socket (a file descriptor, now the caller's) that takes one `apk` command in the
+     *  running machine: send its arguments in a line, then read what it prints until the
+     *  last line, "end" and the exit status. -1 if Linux does not answer. Blocks. */
+    external fun linuxApk(): Int
+
     /** Linux writes its files to the disk now. May block. */
     external fun syncLinux()
 

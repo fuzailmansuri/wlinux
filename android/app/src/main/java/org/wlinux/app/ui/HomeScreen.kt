@@ -76,6 +76,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.runtime.Machine
 import org.wlinux.app.runtime.WlinuxService
 import org.wlinux.app.ui.theme.Wl
 import java.util.Locale
@@ -94,7 +95,8 @@ fun HomeScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tiles = remember(apps) { builtinTiles + context.appTiles(apps) }
+    val builtin = builtinTiles.filter { it.id != GET_APPS || Machine.supported(context) }
+    val tiles = remember(apps) { builtin + context.appTiles(apps) }
     val pinnedTiles = tiles.filter { it.id in pinned }
     var panel by rememberSaveable { mutableStateOf(Panel.NONE) }
     var windows by remember { mutableStateOf(emptyList<WindowInfo>()) }
@@ -108,7 +110,7 @@ fun HomeScreen(
 
     Box(Modifier.fillMaxSize().background(Wl.background)) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            IndicatorBar(desktop, onTasks = { panel = Panel.TASKS }, onSettings = { open(builtinTiles[2]) })
+            IndicatorBar(desktop, onTasks = { panel = Panel.TASKS }, onSettings = { open(builtinTiles.last()) })
             Column(
                 Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,

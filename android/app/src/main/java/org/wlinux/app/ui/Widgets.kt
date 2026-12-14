@@ -58,11 +58,13 @@ import java.io.File
 data class Tile(val id: String, val title: String, val icon: File? = null, @param:DrawableRes val builtin: Int = 0)
 
 const val TERMINAL = "@terminal"
+const val GET_APPS = "@get"
 const val FILES = "@files"
 const val SETTINGS = "@settings"
 
 val builtinTiles = listOf(
     Tile(TERMINAL, "Terminal", builtin = R.drawable.ic_terminal),
+    Tile(GET_APPS, "Get apps", builtin = R.drawable.ic_import),
     Tile(FILES, "Files", builtin = R.drawable.ic_folder),
     Tile(SETTINGS, "Settings", builtin = R.drawable.ic_settings),
 )

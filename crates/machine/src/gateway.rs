@@ -5,13 +5,15 @@
 //! Linux uses the phone's connection, and it refuses addresses on the local
 //! network. It runs outside the sandbox and treats each frame as hostile.
 //!
-//!   10.0.2.2   router and DHCP server, and the shared folder ([`crate::files`])
+//!   10.0.2.2   router and DHCP server, the shared folder ([`crate::files`]), and
+//!              where Linux asks what to install ([`crate::apps`])
 //!   10.0.2.3   DNS server: IPv4 addresses only, asked through the system
 //!   10.0.2.15  Linux
 //!
 //! Not offered: IPv6, UDP other than DHCP and DNS, ping beyond the router, and
 //! connections from outside to Linux.
 
+use crate::apps::{self, Apps};
 use crate::files::{self, Folder};
 use crate::net::{GUEST_MAC, MAX_FRAME};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -40,6 +42,7 @@ const MASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const ROUTER_MAC: [u8; 6] = [2, 0, 0, 0, 2, 2];
 
 const FILES: SocketAddrV4 = SocketAddrV4::new(ROUTER, files::PORT);
+const APPS: SocketAddrV4 = SocketAddrV4::new(ROUTER, apps::PORT);
 
 const MAX_CONNECTIONS: usize = 128;
 const MAX_LOOKUPS: usize = 32;
@@ -164,18 +167,29 @@ struct Gateway<'a> {
     wake: (UnixDatagram, Arc<UnixDatagram>),
     allow_local: &'a AtomicBool,
     folder: Option<Folder>,
+    apps: Option<&'a Apps>,
     start: std::time::Instant,
 }
 
 /// Serves the machine at the other end of `cable` until that end closes.
 /// `allow_local` opens the local network to new connections, and `folder` is
-/// shared with Linux, to read and write.
-pub fn run(cable: UnixDatagram, allow_local: &AtomicBool, folder: Option<&Path>) -> io::Result<()> {
-    Gateway::new(cable, allow_local, folder.map(Folder::new))?.serve()
+/// shared with Linux, to read and write. `apps` gets its calls.
+pub fn run(
+    cable: UnixDatagram,
+    allow_local: &AtomicBool,
+    folder: Option<&Path>,
+    apps: Option<&Apps>,
+) -> io::Result<()> {
+    Gateway::new(cable, allow_local, folder.map(Folder::new), apps)?.serve()
 }
 
 impl<'a> Gateway<'a> {
-    fn new(socket: UnixDatagram, allow_local: &'a AtomicBool, folder: Option<Folder>) -> io::Result<Self> {
+    fn new(
+        socket: UnixDatagram,
+        allow_local: &'a AtomicBool,
+        folder: Option<Folder>,
+        apps: Option<&'a Apps>,
+    ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let mut cable = Cable { socket, received: None, to_send: VecDeque::new() };
         let mut config = Config::new(EthernetAddress(ROUTER_MAC).into());
@@ -216,6 +230,7 @@ impl<'a> Gateway<'a> {
             wake: (wake.0, Arc::new(wake.1)),
             allow_local,
             folder,
+            apps,
             start: std::time::Instant::now(),
         })
     }
@@ -331,8 +346,8 @@ impl<'a> Gateway<'a> {
     /// the address is refused, which smoltcp does when no socket listens.
     fn open(&mut self, guest_port: u16, to: SocketAddrV4) -> Result<Option<SocketHandle>, Full> {
         let known = self.connections.iter().any(|c| c.guest_port == guest_port && c.to == to);
-        let folder = self.folder.is_some() && to == FILES;
-        if known || !(folder || allowed(*to.ip(), self.allow_local.load(Relaxed))) || to.port() == 0 {
+        let ours = (self.folder.is_some() && to == FILES) || (self.apps.is_some() && to == APPS);
+        if known || !(ours || allowed(*to.ip(), self.allow_local.load(Relaxed))) || to.port() == 0 {
             return Ok(None);
         }
         if self.connections.len() >= MAX_CONNECTIONS {
@@ -363,6 +378,9 @@ impl<'a> Gateway<'a> {
             return self.helper(move || {
                 Event::Connected(id, folder.connect().and_then(|s| s.set_nonblocking(true).map(|()| s)))
             });
+        }
+        if let (Some(apps), APPS) = (self.apps, to) {
+            return self.events.0.send(Event::Connected(id, apps.connect())).is_ok();
         }
         let allow_local = self.allow_local.load(Relaxed);
         self.helper(move || {

@@ -286,6 +286,11 @@ Steps:
      a pinch changes the text size, which is remembered. Checked on the emulator, with a
      22 KB paste. The font is a bitmap, so there are only whole steps: 135, 67 or 45
      columns on a 1080-pixel phone held upright.
+   - "Get apps" done 2026-12-14: Python, Node.js, Git, nano, Vim, tmux, htop, Midnight
+     Commander, SQLite and Lynx, installed and started on the emulator or the laptop.
+     2-14 s each on the laptop. Checked: no internet, removing, leaving the screen during
+     an install, Linux closed during an install. Alpine's community packages are on.
+     A C compiler (`apk add build-base`, 236 MB) works too, but is not in the list.
    - Reset done (in Settings).
    - Seen: Linux's clock shows UTC, not the phone's time zone.
 5. Limits, licences, signing, Android developer verification, release.
