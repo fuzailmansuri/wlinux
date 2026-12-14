@@ -462,6 +462,109 @@ fn tapping_a_terminal_asks_for_the_keyboard() {
     assert_eq!(d.wait_shell_event(Duration::ZERO), None, "a mouse click needs no soft keyboard");
     tap(&d, x, y);
     assert_eq!(d.wait_shell_event(Duration::ZERO), Some(ShellEvent::ShowKeyboard));
+
+    // Not when scrolling, nor when the tap ends a selection.
+    d.input(InputEvent::TouchDown { pointer: 0, x, y });
+    d.input(InputEvent::TouchMove { pointer: 0, x, y: y + 20.0 });
+    d.input(InputEvent::TouchUp { pointer: 0, x, y });
+    assert!(d.select(x, y));
+    tap(&d, x, y);
+    assert_eq!(d.wait_shell_event(Duration::ZERO), None);
+}
+
+#[test]
+fn selecting_in_a_terminal() {
+    let d = display();
+    d.set_surface(480, 320, 160);
+    let (id, sink) = d.create_terminal("Terminal");
+    for i in 0..30 {
+        sink.output(format!("line {i}\r\n").as_bytes());
+    }
+    sink.output(b"see https://example.org/a?b=1 now  \r\nlast one");
+    let r = client(&d, id);
+    // The 18 rows end with those two.
+    let at = |col: i32, row: i32| ((r.x + col * 8 + 4) as f32, (r.y + row * 16 + 8) as f32);
+
+    // A long press takes the word, a link in one piece.
+    let (x, y) = at(10, 16);
+    d.input(InputEvent::TouchDown { pointer: 0, x, y });
+    assert!(d.select(x, y));
+    assert_eq!(d.selection(), "https://example.org/a?b=1");
+    // Moving on takes more words, without the spaces at the end of a line.
+    let (x, y) = at(1, 17);
+    d.input(InputEvent::TouchMove { pointer: 0, x, y });
+    assert_eq!(d.selection(), "https://example.org/a?b=1 now\nlast");
+    // Above the window it goes on into the history.
+    let (x, y) = at(0, 0);
+    d.input(InputEvent::TouchMove { pointer: 0, x, y: y - 100.0 });
+    d.input(InputEvent::TouchMove { pointer: 0, x, y: y - 100.0 });
+    assert!(d.selection().starts_with("line 12\nline 13\n"), "{}", d.selection());
+    d.input(InputEvent::TouchUp { pointer: 0, x, y });
+
+    d.select_all();
+    let all = d.selection();
+    assert!(all.starts_with("line 0\nline 1\n") && all.ends_with(" now\nlast one"), "{all}");
+    d.clear_selection();
+    assert_eq!(d.selection(), "");
+
+    // App windows have no text to select.
+    let app = d.create_window(1, "App", 0, 0, 0).unwrap();
+    let r = client(&d, app);
+    assert!(!d.select((r.x + 5) as f32, (r.y + 5) as f32));
+    assert!(!d.terminal_focused());
+}
+
+#[test]
+fn pasting_into_a_terminal() {
+    let d = display();
+    let (id, sink) = d.create_terminal("Terminal");
+    let port = Arc::new(FakePort::default());
+    d.attach_tty(id, port.clone());
+    d.paste("a\tb\r\nc\x1b[201~\x03\nd");
+    port.wait(|l| l.input == b"a\tb\rc[201~\rd");
+    // For programs that ask to be told what is pasted, such as bash.
+    sink.output(b"\x1b[?2004h");
+    d.paste("ls\n");
+    port.wait(|l| l.input.ends_with(b"d\x1b[200~ls\r\x1b[201~"));
+}
+
+#[test]
+fn text_size_and_pinching() {
+    let d = display();
+    d.set_surface(480, 320, 160);
+    let (id, sink) = d.create_terminal("Terminal");
+    sink.output(&b"line\r\n".repeat(40));
+    while d.wait_shell_event(Duration::ZERO).is_some() {}
+    assert_eq!(d.zoom_text(1), 1);
+    assert_eq!(d.terminal_size(id), Some((30, 9)));
+    // Already the smallest; and a limit to the biggest.
+    assert_eq!(d.zoom_text(-1), 0);
+    assert_eq!(d.terminal_size(id), Some((60, 18)));
+    assert_eq!(d.zoom_text(i32::MAX), 7);
+    assert_eq!(d.zoom_text(0), 0);
+
+    // Bigger text takes more rows, but stays in view while there is room.
+    sink.output(b"\x1b[H\x1b[2J\x1b[3J");
+    sink.output(format!("top\r\n{}\r\n{}\r\n$ ", "a".repeat(50), "b".repeat(50)).as_bytes());
+    d.zoom_text(1);
+    assert!(d.select(9.0, (client(&d, id).y + 9) as f32));
+    assert_eq!(d.selection(), "top");
+    d.clear_selection();
+    d.zoom_text(0);
+    sink.output(&b"line\r\n".repeat(40));
+
+    // Two fingers neither scroll nor open the keyboard.
+    let r = client(&d, id);
+    let (x, y) = ((r.x + 100) as f32, (r.y + 100) as f32);
+    let before = render(&d, 480, 320, true).1;
+    d.input(InputEvent::TouchDown { pointer: 0, x, y });
+    d.input(InputEvent::TouchDown { pointer: 1, x, y: y + 50.0 });
+    d.input(InputEvent::TouchMove { pointer: 0, x, y: y + 90.0 });
+    d.input(InputEvent::TouchMove { pointer: 1, x, y: y + 150.0 });
+    d.input(InputEvent::TouchUp { pointer: 1, x, y });
+    d.input(InputEvent::TouchUp { pointer: 0, x, y });
+    assert!(render(&d, 480, 320, true).1 == before, "the terminal scrolled");
+    assert_eq!(d.wait_shell_event(Duration::ZERO), None);
 }
 
 #[test]

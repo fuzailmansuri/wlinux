@@ -333,6 +333,83 @@ pub extern "system" fn Java_org_wlinux_app_Native_waitShellEvent<'a>(
     })
 }
 
+// ---------------------------------------------------------------- copy, paste, text size
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_select<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    x: jfloat,
+    y: jfloat,
+) -> jboolean {
+    call(&mut env, |_| Ok(sys().is_some_and(|s| s.display.select(x, y))))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_selectAll<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+) {
+    call(&mut env, |_| {
+        if let Some(s) = sys() {
+            s.display.select_all();
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_selection<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+) -> JString<'a> {
+    call(&mut env, |env| env.new_string(sys().map(|s| s.display.selection()).unwrap_or_default()))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_clearSelection<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+) {
+    call(&mut env, |_| {
+        if let Some(s) = sys() {
+            s.display.clear_selection();
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_paste<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    text: JString<'a>,
+) {
+    call(&mut env, |env| {
+        if let Some(s) = sys() {
+            s.display.paste(&text.try_to_string(env)?);
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_zoomText<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    zoom: jint,
+) -> jint {
+    call(&mut env, |_| Ok(sys().map_or(zoom, |s| s.display.zoom_text(zoom))))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_terminalFocused<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+) -> jboolean {
+    call(&mut env, |_| Ok(sys().is_some_and(|s| s.display.terminal_focused())))
+}
+
 // ---------------------------------------------------------------- apps and processes
 
 #[unsafe(no_mangle)]

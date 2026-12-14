@@ -16,7 +16,7 @@ impl State {
         match self.mode {
             Mode::Phone => {
                 if let Some(w) = self.focused() {
-                    self.draw_content(c, w, &m, true);
+                    self.draw_content(c, w, true);
                 }
                 let bar = Rect::new(0, 0, self.width as i32, m.bar);
                 c.fill(bar, SURFACE);
@@ -39,7 +39,7 @@ impl State {
         text_in(c, row, row.x + row.w - w - m.pad, clock, TEXT, w, m.s);
     }
 
-    fn draw_content(&self, c: &mut Canvas, w: &Win, m: &Metrics, focused: bool) {
+    fn draw_content(&self, c: &mut Canvas, w: &Win, focused: bool) {
         let r = w.client;
         c.set_clip(r);
         match &w.kind {
@@ -54,7 +54,7 @@ impl State {
                 }
                 c.blit(r, f);
             }
-            Kind::Term(t) => t.draw(c, r, m.s, focused),
+            Kind::Term(t) => t.draw(c, r, self.term_scale(), focused),
         }
         c.reset_clip();
     }
@@ -93,7 +93,7 @@ impl State {
         }
         c.reset_clip();
 
-        self.draw_content(c, w, m, focused);
+        self.draw_content(c, w, focused);
 
         if !w.maximized {
             // Resize grip: three dots in the bottom-right corner.

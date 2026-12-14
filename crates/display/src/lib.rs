@@ -159,6 +159,48 @@ impl Display {
         *lock(&self.procs) = Some(procs);
     }
 
+    // Copy, paste and text size in terminals, for the host's menu and gestures.
+
+    /// Select the word at a surface point; the finger there can then select
+    /// more by moving. False if there is no terminal.
+    pub fn select(&self, x: f32, y: f32) -> bool {
+        self.update(|st| st.select(x, y))
+    }
+
+    /// Select everything in the focused terminal, its history too.
+    pub fn select_all(&self) {
+        self.update(|st| {
+            if let Some(t) = st.focused_terminal() {
+                t.select_all();
+            }
+            st.fx.dirty = true;
+        });
+    }
+
+    /// The text selected in the focused terminal.
+    pub fn selection(&self) -> String {
+        lock(&self.state).focused_terminal().map(|t| t.selection()).unwrap_or_default()
+    }
+
+    pub fn clear_selection(&self) {
+        self.update(State::clear_selection);
+    }
+
+    /// Type `text` into the focused terminal as a paste.
+    pub fn paste(&self, text: &str) {
+        self.update(|st| st.paste(text));
+    }
+
+    /// Make terminal text `zoom` steps bigger than normal. Returns the zoom
+    /// that has, which is less if that would be too big or too small.
+    pub fn zoom_text(&self, zoom: i32) -> i32 {
+        self.update(|st| st.zoom_text(zoom))
+    }
+
+    pub fn terminal_focused(&self) -> bool {
+        lock(&self.state).focused_terminal().is_some()
+    }
+
     /// Run `f` on the state, then carry out its effects with no lock held.
     fn update<R>(&self, f: impl FnOnce(&mut State) -> R) -> R {
         let (r, fx) = {

@@ -217,7 +217,8 @@ pub enum ShellEvent {
     /// A window opened, closed, or changed title or focus. When none are
     /// left, phone mode returns to the home screen.
     WindowsChanged,
-    /// A terminal window was tapped (touch, not mouse): show the soft keyboard.
+    /// A terminal window was tapped (touch, not mouse; not a drag or a long
+    /// press): show the soft keyboard.
     ShowKeyboard,
 }
 

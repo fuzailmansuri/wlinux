@@ -15,6 +15,7 @@ const MAX_QUEUE: usize = 1024;
 const MAX_WINDOWS_PER_OWNER: usize = 64;
 const MAX_TITLE: usize = 256;
 const MAX_SURFACE: u32 = 16384;
+const MAX_TERM_SCALE: i32 = 8;
 
 /// A call into the runtime's tty, made by the display's tty thread so that
 /// no display lock is ever held while the runtime runs.
@@ -89,8 +90,11 @@ enum Grab {
     App { win: WindowId, buttons: u32 },
     Move { win: WindowId, dx: i32, dy: i32 },
     Resize { win: WindowId, x0: i32, y0: i32, w0: i32, h0: i32 },
-    /// Drag on a terminal scrolls its history.
-    Scroll { win: WindowId, last_y: i32, acc: i32 },
+    /// Drag on a terminal scrolls its history. `tap` while the pointer is
+    /// still close to where it went down, (x0, y0).
+    Scroll { win: WindowId, last_y: i32, acc: i32, x0: i32, y0: i32, tap: bool },
+    /// After a long press on a terminal ([`State::select`]): drag selects more.
+    Select { win: WindowId },
 }
 
 impl Grab {
@@ -99,7 +103,8 @@ impl Grab {
             Grab::App { win, .. }
             | Grab::Move { win, .. }
             | Grab::Resize { win, .. }
-            | Grab::Scroll { win, .. } => win,
+            | Grab::Scroll { win, .. }
+            | Grab::Select { win } => win,
         }
     }
 }
@@ -120,6 +125,8 @@ pub struct State {
     pub width: u32,
     pub height: u32,
     pub dpi: u32,
+    /// Steps by which terminal text is bigger than normal.
+    zoom: i32,
     pub mode: Mode,
     /// Bottom to top.
     pub wins: Vec<Win>,
@@ -148,6 +155,7 @@ impl State {
             width: 1280,
             height: 800,
             dpi: 160,
+            zoom: 0,
             mode: Mode::Phone,
             wins: Vec::new(),
             focus: None,
@@ -161,6 +169,11 @@ impl State {
 
     pub fn metrics(&self) -> Metrics {
         Metrics::new(self.dpi)
+    }
+
+    /// Surface pixels per font pixel in terminals.
+    pub fn term_scale(&self) -> i32 {
+        self.metrics().s.saturating_add(self.zoom).clamp(1, MAX_TERM_SCALE)
     }
 
     fn index(&self, id: WindowId) -> Option<usize> {
@@ -192,6 +205,10 @@ impl State {
             Kind::Term(t) => Some(t),
             Kind::App { .. } => None,
         }
+    }
+
+    pub fn focused_terminal(&self) -> Option<&Arc<Terminal>> {
+        self.terminal(self.focus?)
     }
 
     // ------------------------------------------------------------ events
@@ -408,6 +425,7 @@ impl State {
     pub fn relayout(&mut self) {
         let m = self.metrics();
         let (sw, sh) = (self.width as i32, self.height as i32);
+        let term_s = self.term_scale();
         for i in 0..self.wins.len() {
             let rect = match self.mode {
                 Mode::Phone => Rect::new(0, m.bar, sw, (sh - m.bar).max(1)),
@@ -430,8 +448,8 @@ impl State {
                     }
                 }
                 Kind::Term(t) => {
-                    let cols = clampi(rect.w / (font::W * m.s), 2, 1000) as u16;
-                    let rows = clampi(rect.h / (font::H * m.s), 1, 1000) as u16;
+                    let cols = clampi(rect.w / (font::W * term_s), 2, 1000) as u16;
+                    let rows = clampi(rect.h / (font::H * term_s), 1, 1000) as u16;
                     if let Some(port) = t.resize(cols, rows) {
                         self.fx.tty.push(TtyCmd::Resize(port, cols, rows));
                     }
@@ -598,11 +616,13 @@ impl State {
             Hit::Client(id) => {
                 self.focus_window(id);
                 if self.terminal(id).is_some() {
-                    if pointer != 0 {
-                        // Touch (mouse is pointer 0): the user wants to type.
-                        self.shell_event(ShellEvent::ShowKeyboard);
+                    let fingers = self.grabs.len();
+                    self.grabs.retain(|p, g| *p == pointer || g.win() != id);
+                    // A second finger makes it a pinch: neither scrolls.
+                    if self.grabs.len() == fingers {
+                        let grab = Grab::Scroll { win: id, last_y: y, acc: 0, x0: x, y0: y, tap: true };
+                        self.grabs.insert(pointer, grab);
                     }
-                    self.grabs.insert(pointer, Grab::Scroll { win: id, last_y: y, acc: 0 });
                 } else {
                     self.grabs.insert(pointer, Grab::App { win: id, buttons: bit });
                     self.pointer_event(id, ev::POINTER_DOWN, x, y, button, pointer);
@@ -613,7 +633,6 @@ impl State {
 
     fn pointer_move(&mut self, pointer: u32, x: f32, y: f32) {
         let (x, y) = pt(x, y);
-        let m = self.metrics();
         match self.grabs.get(&pointer).copied() {
             Some(Grab::App { win, buttons }) => {
                 let button = (1..32).find(|b| buttons & 1 << b != 0).unwrap_or(0);
@@ -633,8 +652,9 @@ impl State {
                     self.relayout();
                 }
             }
-            Some(Grab::Scroll { win, last_y, acc }) => {
-                let ch = font::H * m.s;
+            Some(Grab::Scroll { win, last_y, acc, x0, y0, tap }) => {
+                let ch = font::H * self.term_scale();
+                let tap = tap && (x - x0).abs() < ch && (y - y0).abs() < ch;
                 let acc = acc + (y - last_y);
                 let lines = acc / ch;
                 if lines != 0 {
@@ -643,7 +663,14 @@ impl State {
                     }
                     self.fx.dirty = true;
                 }
-                self.grabs.insert(pointer, Grab::Scroll { win, last_y: y, acc: acc - lines * ch });
+                self.grabs.insert(pointer, Grab::Scroll { win, last_y: y, acc: acc - lines * ch, x0, y0, tap });
+            }
+            Some(Grab::Select { win }) => {
+                let s = self.term_scale();
+                if let Some(Win { kind: Kind::Term(t), client, .. }) = self.win(win) {
+                    t.extend(x - client.x, y - client.y, s);
+                    self.fx.dirty = true;
+                }
             }
             None if pointer == 0 => {
                 if let Hit::Client(id) = self.hit(x, y) {
@@ -664,6 +691,13 @@ impl State {
                 }
                 self.pointer_event(win, ev::POINTER_UP, x, y, button, pointer);
             }
+            // Touch (mouse is pointer 0): the user wants to type, unless the
+            // tap ends a selection.
+            Some(Grab::Scroll { win, tap: true, .. }) if pointer != 0 => {
+                if self.terminal(win).is_some_and(|t| !t.selected()) {
+                    self.shell_event(ShellEvent::ShowKeyboard);
+                }
+            }
             Some(_) | None => {}
         }
     }
@@ -673,7 +707,7 @@ impl State {
         let Hit::Client(id) = self.hit(px, py) else { return };
         let (dx, dy) = pt(dx, dy);
         if let Some(t) = self.terminal(id) {
-            let ch = font::H * self.metrics().s;
+            let ch = font::H * self.term_scale();
             let lines = if dy.abs() >= ch { dy / ch } else { dy.signum() };
             // Scrolling down shows newer lines: less history.
             t.scroll(-lines);
@@ -710,5 +744,43 @@ impl State {
                 self.post_to(id, GuestEvent { kind: ev::TEXT, codepoint: c as u32, ..Default::default() });
             }
         }
+    }
+
+    // ------------------------------------------------------------ copy, paste, text size
+
+    pub fn select(&mut self, x: f32, y: f32) -> bool {
+        let (x, y) = pt(x, y);
+        let Hit::Client(id) = self.hit(x, y) else { return false };
+        let s = self.term_scale();
+        let Some(Win { kind: Kind::Term(t), client, .. }) = self.win(id) else { return false };
+        t.select(x - client.x, y - client.y, s);
+        for g in self.grabs.values_mut().filter(|g| matches!(g, Grab::Scroll { win, .. } if *win == id)) {
+            *g = Grab::Select { win: id };
+        }
+        self.fx.dirty = true;
+        true
+    }
+
+    pub fn clear_selection(&mut self) {
+        for w in &self.wins {
+            if let Kind::Term(t) = &w.kind {
+                t.clear_selection();
+            }
+        }
+        self.fx.dirty = true;
+    }
+
+    pub fn paste(&mut self, s: &str) {
+        if let Some((port, bytes)) = self.focused_terminal().and_then(|t| t.paste(s)) {
+            self.fx.tty.push(TtyCmd::Input(port, bytes));
+            self.fx.dirty = true;
+        }
+    }
+
+    pub fn zoom_text(&mut self, zoom: i32) -> i32 {
+        self.zoom = zoom;
+        self.zoom = self.term_scale() - self.metrics().s;
+        self.relayout();
+        self.zoom
     }
 }

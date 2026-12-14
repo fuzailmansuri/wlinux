@@ -1,15 +1,25 @@
 package org.wlinux.app.ui
 
 import android.annotation.SuppressLint
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.graphics.Rect
 import android.os.Build
 import android.text.InputType
+import android.view.ActionMode
+import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.SurfaceHolder
 import android.view.SurfaceView
+import android.view.View
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
@@ -74,7 +84,8 @@ class KeySender {
 
 /**
  * The one surface the compositor draws into. Forwards its lifecycle (only once the core
- * is ready), touch, mouse and soft-keyboard input to [Native].
+ * is ready), touch, mouse and soft-keyboard input to [Native]. In terminals a long press
+ * selects text to copy and a pinch changes the text size.
  */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceView(context), SurfaceHolder.Callback {
@@ -97,12 +108,68 @@ class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceVie
         contentDescription = "Linux display"
     }
 
+    private val prefs = context.getSharedPreferences("display", Context.MODE_PRIVATE)
+
+    /** A long press selected text and the finger is still down, selecting more. */
+    private var selecting = false
+    /** The last touch event's move, again: a finger held above or below the terminal while
+     *  selecting goes on scrolling. */
+    private var held: () -> Unit = {}
+    private val hold = object : Runnable {
+        override fun run() {
+            if (!selecting) return
+            held()
+            postDelayed(this, 50)
+        }
+    }
+    /** Copy and paste, while it is open. */
+    private var menu: ActionMode? = null
+
+    private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onLongPress(e: MotionEvent) {
+            menu?.finish()
+            selecting = Native.select(e.x, e.y)
+            if (!selecting) return
+            performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            held = {}
+            postDelayed(hold, 50)
+        }
+
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            menu?.finish()
+            return true
+        }
+    })
+
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        private var scale = 1f
+
+        override fun onScaleBegin(detector: ScaleGestureDetector): Boolean {
+            if (!Native.terminalFocused()) return false
+            scale = 1f
+            // The first finger may have been down long enough to select.
+            selecting = false
+            menu?.finish()
+            Native.clearSelection()
+            return true
+        }
+
+        override fun onScale(detector: ScaleGestureDetector): Boolean {
+            scale *= detector.scaleFactor
+            val step = if (scale > 1.3f) 1 else if (scale < 0.77f) -1 else return true
+            scale = 1f
+            prefs.edit().putInt(ZOOM, Native.zoomText(prefs.getInt(ZOOM, 0) + step)).apply()
+            return true
+        }
+    }).apply { isQuickScaleEnabled = false }
+
     private val dpi get() = resources.displayMetrics.densityDpi
 
     private fun attach() {
         if (!created || attached || !coreReady) return
         val frame = holder.surfaceFrame
         Native.surfaceCreated(holder.surface, frame.width(), frame.height(), dpi)
+        Native.zoomText(prefs.getInt(ZOOM, 0))
         attached = true
     }
 
@@ -130,11 +197,66 @@ class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceVie
         }
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> touch(0, e, e.actionIndex)
-            MotionEvent.ACTION_MOVE -> for (i in 0 until e.pointerCount) touch(1, e, i)
+            MotionEvent.ACTION_MOVE -> {
+                for (i in 0 until e.pointerCount) touch(1, e, i)
+                val (id, x, y) = Triple(e.getPointerId(0), e.x, e.y)
+                held = { Native.touch(1, id, x, y) }
+            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> touch(2, e, e.actionIndex)
             MotionEvent.ACTION_CANCEL -> for (i in 0 until e.pointerCount) touch(2, e, i)
         }
+        // After Native: a tap that closes the menu does not open the keyboard.
+        gestures.onTouchEvent(e)
+        pinch.onTouchEvent(e)
+        if (selecting && (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL)) {
+            selecting = false
+            showMenu(e.y.toInt())
+        }
         return true
+    }
+
+    /** Copy and paste, near [y]. Closing it ends the selection. */
+    private fun showMenu(y: Int) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java)
+        menu = startActionMode(object : ActionMode.Callback2() {
+            override fun onCreateActionMode(mode: ActionMode, items: Menu): Boolean {
+                items.add(0, android.R.id.copy, 0, android.R.string.copy)
+                items.add(0, android.R.id.paste, 1, android.R.string.paste)
+                items.add(0, android.R.id.selectAll, 2, android.R.string.selectAll)
+                return true
+            }
+
+            override fun onPrepareActionMode(mode: ActionMode, items: Menu): Boolean {
+                items.findItem(android.R.id.copy).isVisible = !Native.selection().isNullOrEmpty()
+                items.findItem(android.R.id.paste).isVisible = clipboard.hasPrimaryClip()
+                return true
+            }
+
+            override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
+                when (item.itemId) {
+                    android.R.id.copy -> clipboard.setPrimaryClip(ClipData.newPlainText("Linux", Native.selection()))
+                    android.R.id.paste ->
+                        clipboard.primaryClip?.getItemAt(0)?.let { Native.paste(it.coerceToText(context).toString()) }
+                    else -> {
+                        Native.selectAll()
+                        mode.invalidate()
+                        return true
+                    }
+                }
+                mode.finish()
+                return true
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                menu = null
+                Native.clearSelection()
+            }
+
+            override fun onGetContentRect(mode: ActionMode, view: View, rect: Rect) {
+                val finger = (48 * resources.displayMetrics.density).toInt()
+                rect.set(0, (y - finger).coerceAtLeast(0), width, (y + finger).coerceAtMost(height))
+            }
+        }, ActionMode.TYPE_FLOATING)
     }
 
     private fun touch(action: Int, e: MotionEvent, i: Int) = Native.touch(action, e.getPointerId(i), e.getX(i), e.getY(i))
@@ -213,5 +335,9 @@ class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceVie
             e.clear()
             keys.text(s)
         }
+    }
+
+    private companion object {
+        const val ZOOM = "textZoom"
     }
 }

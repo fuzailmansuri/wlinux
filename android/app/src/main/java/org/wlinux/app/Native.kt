@@ -67,6 +67,30 @@ object Native {
     /** "" (timeout), "open_launcher", "windows_changed" or "show_keyboard". Blocks up to [timeoutMs]. */
     external fun waitShellEvent(timeoutMs: Int): String?
 
+    // ------------------------------------------------ copy, paste and text size in terminals
+
+    /** Selects the word at (x, y); the finger there then selects more by moving.
+     *  False if there is no terminal. */
+    external fun select(x: Float, y: Float): Boolean
+
+    /** Selects all of the focused terminal, its history too. */
+    external fun selectAll()
+
+    /** The selected text of the focused terminal. */
+    external fun selection(): String?
+
+    external fun clearSelection()
+
+    /** Types [text] into the focused terminal as a paste. */
+    external fun paste(text: String)
+
+    /** Makes terminal text [zoom] steps bigger than normal (negative: smaller) and
+     *  returns the zoom it has now: there is a smallest and a biggest size. */
+    external fun zoomText(zoom: Int): Int
+
+    /** Whether the focused window is a terminal. */
+    external fun terminalFocused(): Boolean
+
     // ------------------------------------------------ apps and processes
 
     /** JSON array of app manifests (docs/ARCHITECTURE.md, "App manifest"). */

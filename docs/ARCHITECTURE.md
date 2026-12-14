@@ -151,8 +151,14 @@ Implementation notes:
 - Terminal windows: `alacritty_terminal` for VT state, a built-in bitmap
   font (no font files needed), cursor, scrollback (touch drag / wheel),
   key → byte encoding (arrows, Ctrl-letters, Tab, Esc). Size changes call
-  `TtyPort::resize`. Touch on a terminal shows the soft keyboard (via the
+  `TtyPort::resize`. A tap on a terminal shows the soft keyboard (via the
   Android side, which always forwards text/keys to the focused window).
+- Copy, paste and text size in terminals: the host recognises the gestures
+  (Android: `DisplaySurface`) and calls `select` at a long press; the finger
+  that is down then selects more, and the host shows its own menu. Two fingers
+  neither scroll nor type; the host turns a pinch into `zoom_text`. Text size
+  goes in whole steps, because the font is a bitmap. Pasted text loses its
+  control characters, so it cannot press keys.
 - Golden-image host tests: render scenes to PNG under `crates/display/tests/golden/`.
 
 ## Look (shared by the compositor and the Android UI)
@@ -192,6 +198,14 @@ object Native {
     external fun focusWindow(id: Int)
     external fun closeWindow(id: Int)
     external fun waitShellEvent(timeoutMs: Int): String   // "" | "open_launcher" | "windows_changed" | "show_keyboard"
+    // Copy, paste and text size in terminals
+    external fun select(x: Float, y: Float): Boolean      // the word there; false: no terminal
+    external fun selectAll()
+    external fun selection(): String
+    external fun clearSelection()
+    external fun paste(text: String)
+    external fun zoomText(zoom: Int): Int       // steps from the normal size; returns what it has now
+    external fun terminalFocused(): Boolean
     // Apps and processes
     external fun listApps(): String             // JSON array of manifests
     external fun launch(app: String): Int       // gui: pid; cli/tui: opens a terminal running it; < 0 = -errno

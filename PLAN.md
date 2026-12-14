@@ -281,6 +281,11 @@ Steps:
      git. 10-20 MB/s. Links cannot be made there (`npm install` and Python's `venv`
      need them: keep such projects in Linux's own home folder), and Linux leaves
      512 MB free on the phone.
+   - Copy, paste and text size done 2026-12-14: a long press selects a word (a link in
+     one piece), dragging selects more, then Android's Copy / Paste / Select all menu;
+     a pinch changes the text size, which is remembered. Checked on the emulator, with a
+     22 KB paste. The font is a bitmap, so there are only whole steps: 135, 67 or 45
+     columns on a 1080-pixel phone held upright.
    - Reset done (in Settings).
    - Seen: Linux's clock shows UTC, not the phone's time zone.
 5. Limits, licences, signing, Android developer verification, release.

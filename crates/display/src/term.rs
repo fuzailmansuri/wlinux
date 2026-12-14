@@ -5,6 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Dimensions, Scroll};
+use alacritty_terminal::index::{Column, Line, Point, Side};
+use alacritty_terminal::selection::{Selection, SelectionType};
 use alacritty_terminal::term::cell::Flags;
 use alacritty_terminal::term::color::Colors;
 use alacritty_terminal::term::{Config, Term, TermMode};
@@ -17,6 +19,10 @@ use crate::{font, lock};
 const SCROLLBACK: usize = 2000;
 const FG: u32 = TEXT;
 const BG: u32 = BACKGROUND;
+/// Behind selected text.
+const SELECTED: u32 = rgb(0x35605C);
+/// What ends a word for [`Terminal::select`]: not ':', so that links are one word.
+const WORD_ENDS: &str = ",│`|\"' ()[]{}<>\t";
 
 /// Terminal colours 0-15 (our own calm set, matching the Look).
 const ANSI: [u32; 16] = [
@@ -99,7 +105,11 @@ pub struct Terminal {
 impl Terminal {
     pub fn new() -> Terminal {
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let config = Config { scrolling_history: SCROLLBACK, ..Config::default() };
+        let config = Config {
+            scrolling_history: SCROLLBACK,
+            semantic_escape_chars: WORD_ENDS.into(),
+            ..Config::default()
+        };
         let term = Term::new(config, &Size(80, 24), Listener(pending.clone()));
         let inner = Inner { term, parser: Processor::new(), pending, port: None, closed: false };
         Terminal { inner: Mutex::new(inner) }
@@ -125,7 +135,17 @@ impl Terminal {
         if (g.term.columns(), g.term.screen_lines()) == (cols as usize, rows as usize) {
             return None;
         }
-        g.term.resize(Size(cols as usize, rows as usize));
+        let (cols, rows) = (cols as usize, rows as usize);
+        let history = g.term.history_size();
+        g.term.resize(Size(cols, rows));
+        // Lines that need more rows now pushed the top ones into the history,
+        // even if there is room below the cursor: get those back.
+        let room = rows - 1 - g.term.grid().cursor.point.line.0 as usize;
+        let back = g.term.history_size().saturating_sub(history).min(room);
+        if back > 0 {
+            g.term.resize(Size(cols, rows + back));
+            g.term.resize(Size(cols, rows));
+        }
         g.port.clone()
     }
 
@@ -159,6 +179,63 @@ impl Terminal {
         Some((g.port.clone()?, s.replace('\n', "\r").into_bytes()))
     }
 
+    /// Pasted text. Only characters, tabs and new lines get through: an escape
+    /// sequence in it could end the bracketed paste or press keys.
+    pub fn paste(&self, s: &str) -> Option<(Arc<dyn TtyPort>, Vec<u8>)> {
+        let mut g = lock(&self.inner);
+        g.term.scroll_display(Scroll::Bottom);
+        let mut s = s.replace("\r\n", "\r").replace('\n', "\r");
+        s.retain(|c| !c.is_control() || matches!(c, '\r' | '\t'));
+        if g.term.mode().contains(TermMode::BRACKETED_PASTE) {
+            s = format!("\x1b[200~{s}\x1b[201~");
+        }
+        Some((g.port.clone()?, s.into_bytes()))
+    }
+
+    /// Select the word at a pixel of the content.
+    pub fn select(&self, x: i32, y: i32, s: i32) {
+        let term = &mut lock(&self.inner).term;
+        let word = Selection::new(SelectionType::Semantic, cell_at(term, x, y, s), Side::Left);
+        term.selection = Some(word);
+    }
+
+    /// Extend the selection to the word at a pixel. Above or below the content
+    /// this scrolls too.
+    pub fn extend(&self, x: i32, y: i32, s: i32) {
+        let term = &mut lock(&self.inner).term;
+        if y < 0 {
+            term.scroll_display(Scroll::Delta(1));
+        } else if y >= term.screen_lines() as i32 * font::H * s {
+            term.scroll_display(Scroll::Delta(-1));
+        }
+        let point = cell_at(term, x, y, s);
+        if let Some(selection) = &mut term.selection {
+            selection.update(point, Side::Left);
+        }
+    }
+
+    pub fn select_all(&self) {
+        let term = &mut lock(&self.inner).term;
+        let start = Point::new(term.topmost_line(), Column(0));
+        let end = Point::new(term.bottommost_line(), term.last_column());
+        let mut all = Selection::new(SelectionType::Simple, start, Side::Left);
+        all.update(end, Side::Right);
+        term.selection = Some(all);
+    }
+
+    pub fn selected(&self) -> bool {
+        lock(&self.inner).term.selection.is_some()
+    }
+
+    pub fn selection(&self) -> String {
+        let text = lock(&self.inner).term.selection_to_string().unwrap_or_default();
+        text.trim_end().to_string()
+    }
+
+    pub fn clear_selection(&self) {
+        lock(&self.inner).term.selection = None;
+    }
+
     /// Positive = back into the scrollback.
     pub fn scroll(&self, lines: i32) {
         lock(&self.inner).term.scroll_display(Scroll::Delta(lines));
@@ -171,13 +248,18 @@ impl Terminal {
         let content = g.term.renderable_content();
         let colors = content.colors;
         let offset = content.display_offset as i32;
+        let selection = content.selection;
         for cell in content.display_iter {
             if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
                 continue;
             }
             let x = rect.x + cell.point.column.0 as i32 * cw;
             let y = rect.y + (cell.point.line.0 + offset) * ch;
-            let (fg, bg) = cell_colors(cell.fg, cell.bg, cell.flags, colors);
+            let (fg, bg) = if selection.is_some_and(|s| s.contains(cell.point)) {
+                (FG, SELECTED)
+            } else {
+                cell_colors(cell.fg, cell.bg, cell.flags, colors)
+            };
             let w = if cell.flags.contains(Flags::WIDE_CHAR) { 2 * cw } else { cw };
             if bg != BG {
                 c.fill(Rect::new(x, y, w, ch), bg);
@@ -214,6 +296,13 @@ impl Terminal {
             _ => c.outline(Rect::new(x, y, cw, ch), s, ACCENT),
         }
     }
+}
+
+/// The cell at a pixel of the content, or the nearest one if it is outside.
+fn cell_at(term: &Term<Listener>, x: i32, y: i32, s: i32) -> Point {
+    let col = (x / (font::W * s)).clamp(0, term.columns() as i32 - 1);
+    let row = (y / (font::H * s)).clamp(0, term.screen_lines() as i32 - 1);
+    Point::new(Line(row - term.grid().display_offset() as i32), Column(col as usize))
 }
 
 fn from_rgb(c: Rgb) -> u32 {
