@@ -219,7 +219,7 @@ object Native {
 ```
 
 Kotlin packages: `org.wlinux.app.Native` and `org.wlinux.app.runtime.*`
-(Application, foreground `WlinuxService`, rootfs extraction) belong to B5;
+(foreground `WlinuxService`, rootfs extraction) belong to B5;
 `org.wlinux.app.ui.*` (launcher, `DisplayActivity`, settings, file manager,
 sideload screen, theme) to B4.
 
@@ -228,9 +228,9 @@ Gradle; B4 implements the `ui` classes and owns `res/`):
 
 | Component | Owner | Role |
 | --- | --- | --- |
-| `runtime.WlinuxApp` (Application) | B5 | starts `WlinuxService` |
 | `runtime.WlinuxService` (foreground, `specialUse`) | B5 | extracts the rootfs, calls `Native.init`, keeps apps alive |
 | `ui.HomeActivity` (MAIN/LAUNCHER; also VIEW of `*.wasm` files) | B4 | Compose: home, app grid, task switcher, settings, file manager, sideload prompt, diagnostics |
+| `ui.FilesProvider` | B4 | the shared folder in Android's own file picker, for other apps |
 | `ui.DisplayActivity` (`singleTask`, `configChanges` as below) | B4 | the one `SurfaceView` + soft keyboard + extra-keys row + Compose overlay for the desktop-mode app grid |
 
 Gradle (B5): Kotlin via AGP 9 built-in Kotlin, Jetpack Compose (BOM,
@@ -256,15 +256,38 @@ The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm modul
   home network unless Settings allows it, and always refuses the phone itself.
 - `files.rs` serves /home/user (the Files app) to Linux as `~/Files`, at 10.0.2.2:564.
   Every path is opened from that folder one name at a time and never through a link.
-- "Get apps" (`LinuxApps`, `GetAppsScreen`): Linux calls 10.0.2.2:565 and waits
-  (`guest-login.sh`); each call carries out one `apk` command of the app's and returns
-  what it prints (`apps.rs`, `Native.linuxApk`). The app never types into the terminal.
+  `FilesProvider` shows the same folder to other Android apps, through Android's file picker.
+- The app's commands in Linux (`calls.rs`, `LinuxCall`): Linux calls 10.0.2.2:565 and :566
+  and waits (`guest-login.sh`); each call carries out one shell command of the app's as
+  Linux's user and returns what it prints. Only the code editor's Run button types into the
+  terminal, and only while a shell waits for a command there.
+  - "Get apps" (`LinuxApps`, `GetAppsScreen`) sends `apk` commands on the first.
+  - "Linux home" in the Files screen (`LinuxFiles`) uses the second, so that an install does
+    not hold it up. Files come out as copies in the cache folder.
+- The disk file is sparse: it grows as Linux writes, and shrinks when Linux deletes
+  (`disk.rs`, discard). `zone.rs` adds the phone's time zone to the files Linux starts with.
 - A backup (`backup.rs`, `LinuxBackup`) is a `.tar.gz` with the disk as a sparse file and
   the Files app's folder, written with Linux closed to a document the user chooses. One to
   restore may come from anyone: it is unpacked and checked in `linux.restore/` first, only
   plain files and folders are taken, and then it replaces the disk with a rename.
+- `remote`, a command in Linux (`guest-remote.sh`), lets a computer log in from outside: an SSH
+  server that only Linux itself can reach, and Cloudflare's tunnel to it, which is an ordinary
+  connection outwards. The password is new each time, and `remote stop` locks it and cuts off
+  whoever is logged in. The guide for users is `docs/REMOTE.md`.
 - What comes out of the isolated process is hostile input to all of these.
-- `scripts/kernel` fetches the kernel and Alpine into target/machine; Gradle packs them.
+- `scripts/kernel` fetches the kernel and Alpine into target/machine and adds our own files
+  for Linux; Gradle packs them.
+
+## The code editor
+
+The text in the Code screen is a web page in a WebView (`Page.kt`), CodeMirror. `android/pages`
+has its source; `scripts/pages` bundles it into target/pages and Gradle packs that.
+
+- The page comes from the APK and can load nothing else: `Page.kt` answers every request, also
+  those for `https://wlinux.invalid/`, its made-up address. It reaches the app only through its
+  `Host` object.
+- `Editor` in `EditorScreen.kt` has the text of every open file, so nothing is lost if Android
+  ends the page. It saves when the user leaves.
 
 ## Licences
 
@@ -280,8 +303,13 @@ Always through `scripts/build` (see PLAN.md, laptop resource policy).
 ```sh
 (cd userland && ../scripts/build cargo build --release)   # guest apps
 scripts/build cargo test --workspace                       # host crates
+scripts/kernel && scripts/pages                            # what the APK packs besides our code
 scripts/build gradle assembleDebug                         # APK (runs cargo-ndk via Gradle)
 scripts/check                                              # everything a reviewer runs (B5 writes it)
 ```
+
+A change of `Cargo.lock` makes cargo compile all of uutils again (uucore watches it). Run
+the first command alone then: together with Gradle it needs more memory than
+`scripts/build` allows.
 
 Rust toolchain pinned to 1.100.0 (`rust-toolchain.toml`; wasmtime 51 needs ≥ 1.97).

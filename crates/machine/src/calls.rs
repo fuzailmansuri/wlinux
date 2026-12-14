@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (c) 2026 Shreya Deshannavar
-//! How the app installs programs in Linux. Linux calls the router (guest-login.sh)
-//! and waits; each call carries out one `apk` command, then Linux calls again. The
-//! app sends the command's arguments in a line, and gets what apk prints and a last
-//! line, "end" and apk's exit status. Nothing that Linux sends is to be trusted.
+//! How the app does things in Linux: installing programs, and the Files app's view
+//! of the home folder. Linux calls the router (guest-login.sh) and waits; each call
+//! carries out one shell command, then Linux calls again. The app sends the command
+//! in a line, then what it reads, if anything. It gets what the command prints and a
+//! last line, "end" and the exit status. Nothing that Linux sends is to be trusted.
 
 use std::io;
 use std::net::TcpStream;
@@ -12,16 +13,17 @@ use std::os::unix::net::UnixStream;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-/// Where Linux calls, at the router's address.
+/// Where Linux calls, at the router's address: one port for each [`Line`].
 pub(crate) const PORT: u16 = 565;
 
-/// Linux's latest call, until the app takes it.
+/// Linux's latest call to one port, until the app takes it. With several, a long
+/// command does not hold up the others.
 #[derive(Default)]
-pub struct Apps(Mutex<Option<UnixStream>>, Condvar);
+pub struct Line(Mutex<Option<UnixStream>>, Condvar);
 
-impl Apps {
-    pub const fn new() -> Apps {
-        Apps(Mutex::new(None), Condvar::new())
+impl Line {
+    pub const fn new() -> Line {
+        Line(Mutex::new(None), Condvar::new())
     }
 
     fn call(&self) -> MutexGuard<'_, Option<UnixStream>> {

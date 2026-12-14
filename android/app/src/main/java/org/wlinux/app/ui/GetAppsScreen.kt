@@ -60,14 +60,17 @@ fun GetAppsScreen(resumes: Int, onBack: () -> Unit, onTerminal: () -> Unit) {
                     minLines = 2, // so that the buttons stay where they are
                 )
             }
-            items(LinuxApps.catalog, key = { it.name }) { app ->
-                val installed = app.name in state.installed.orEmpty()
-                val progress = state.progress.takeIf { state.working == app }
-                AppRow(app, installed, progress, state.problem.takeIf { state.problemApp == app }) {
-                    if (installed) {
-                        TextButton({ LinuxApps.remove(context, app) }, enabled = free) { Text("Remove") }
-                    } else {
-                        FilledTonalButton({ LinuxApps.install(context, app) }, enabled = free) { Text("Install") }
+            LinuxApps.catalog.forEach { (purpose, apps) ->
+                item { SectionHeader(purpose) }
+                items(apps, key = { it.name }) { app ->
+                    val installed = app.name in state.installed.orEmpty()
+                    val progress = state.progress.takeIf { state.working == app }
+                    AppRow(app, installed, progress, state.problem.takeIf { state.problemApp == app }) {
+                        if (installed) {
+                            TextButton({ LinuxApps.remove(context, app) }, enabled = free) { Text("Remove") }
+                        } else {
+                            FilledTonalButton({ LinuxApps.install(context, app) }, enabled = free) { Text("Install") }
+                        }
                     }
                 }
             }

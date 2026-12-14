@@ -1,17 +1,10 @@
 package org.wlinux.app.runtime
 
 import android.content.Context
-import android.os.ParcelFileDescriptor
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.runBlocking
-import org.wlinux.app.Native
-import java.io.FileInputStream
-import java.io.FileOutputStream
 import java.io.IOException
-import java.io.Reader
 import java.util.concurrent.Executors
 
 /** A program from Alpine Linux. [packages] are apk's names, the first being the program's
@@ -23,17 +16,37 @@ data class LinuxApp(val title: String, val about: String, val packages: String, 
 /** Installs and removes programs in the Linux [Machine], for the "Get apps" screen. Works
  *  on when the screen is closed. */
 object LinuxApps {
-    val catalog = listOf(
-        LinuxApp("Python", "Write and run Python programs", "python3", "python3", 43),
-        LinuxApp("Node.js", "Run JavaScript, with npm", "nodejs npm", "node", 70),
-        LinuxApp("Git", "Keep versions of your code, and get code from GitHub", "git", "git", 13),
-        LinuxApp("nano", "An easy text editor", "nano", "nano", 2),
-        LinuxApp("Vim", "A powerful text editor. To leave it, type :q", "vim", "vim", 31),
-        LinuxApp("tmux", "Several terminals in one", "tmux", "tmux", 2),
-        LinuxApp("htop", "See what is running, and how much memory it uses", "htop", "htop", 1),
-        LinuxApp("Midnight Commander", "Browse, copy and move files", "mc", "mc", 13),
-        LinuxApp("SQLite", "A small database", "sqlite", "sqlite3", 2),
-        LinuxApp("Lynx", "Read web pages as text", "lynx", "lynx", 2),
+    /** Under what they are for. Tried, and too much for a phone: Go (minutes to build one
+     *  line), Rust (out of memory). */
+    val catalog = mapOf(
+        "Programming" to listOf(
+            LinuxApp("Python", "Write and run Python programs", "python3", "python3", 43),
+            LinuxApp("Node.js", "Run JavaScript, with npm", "nodejs npm", "node", 70),
+            LinuxApp("C and C++", "Build programs with gcc and make", "build-base", "gcc", 240),
+            LinuxApp("Java", "Build and run Java programs. Slow on a phone", "openjdk21-jdk", "java", 300),
+            LinuxApp("PHP", "Run PHP programs", "php84", "php84", 8),
+            LinuxApp("Ruby", "Run Ruby programs", "ruby", "ruby", 25),
+            LinuxApp("SQLite", "A small database", "sqlite", "sqlite3", 2),
+        ),
+        "Editors" to listOf(
+            LinuxApp("micro", "The easiest editor: Ctrl+S saves, Ctrl+Q closes", "micro", "micro", 13),
+            LinuxApp("nano", "A small and easy editor", "nano", "nano", 2),
+            LinuxApp("Vim", "A powerful text editor. To leave it, type :q", "vim", "vim", 31),
+            LinuxApp("Neovim", "A modern Vim", "neovim", "nvim", 31),
+        ),
+        "Tools" to listOf(
+            LinuxApp("Git", "Keep versions of your code, and get code from GitHub", "git", "git", 13),
+            LinuxApp("GitHub CLI", "Use GitHub from Terminal", "github-cli", "gh", 53),
+            LinuxApp("SSH", "Use other computers from here", "openssh-client-default", "ssh", 4),
+            LinuxApp("tmux", "Several terminals in one", "tmux", "tmux", 2),
+            LinuxApp("htop", "See what is running, and how much memory it uses", "htop", "htop", 1),
+            LinuxApp("Midnight Commander", "Browse, copy and move files", "mc", "mc", 13),
+            LinuxApp("curl", "Download from the internet", "curl", "curl", 5),
+            LinuxApp("Zip", "Pack files into a zip", "zip", "zip", 1),
+            LinuxApp("FFmpeg", "Convert videos, music and pictures", "ffmpeg", "ffmpeg", 104),
+            LinuxApp("Lynx", "Read web pages as text", "lynx", "lynx", 2),
+            LinuxApp("fastfetch", "Show your Linux in one picture", "fastfetch", "fastfetch", 3),
+        ),
     )
 
     /** [installed]: package names, null until Linux has told. [working] is being installed or
@@ -65,11 +78,9 @@ object LinuxApps {
     private fun work(context: Context, app: LinuxApp?, command: String?) = worker.execute {
         _state.update { it.copy(working = app, progress = "Starting…", problem = null) }
         val problem = try {
-            // Opened from home before the core finished starting.
-            runBlocking { WlinuxService.state.first { it != WlinuxService.State.Starting } }
-            if (Machine.open(context) < 0) throw IOException("Linux could not start")
+            Machine.ensure(context)
             val problem = command?.let(::change)
-            val known = catalog.map { it.name }
+            val known = catalog.values.flatten().map { it.name }
             val installed = mutableSetOf<String>()
             apk("info -e ${known.joinToString(" ")}") { if (it in known) installed += it }
             _state.update { it.copy(installed = installed) }
@@ -98,28 +109,6 @@ object LinuxApps {
     private val step = Regex("""^\( *(\d+)/(\d+)\)""")
 
     /** Runs `apk [args]` in Linux. [onLine] gets what it prints. Returns whether it worked. */
-    private fun apk(args: String, onLine: (String) -> Unit): Boolean {
-        val socket = Native.linuxApk()
-        if (socket < 0) throw IOException("Linux does not answer. Close the Terminal window and try again")
-        ParcelFileDescriptor.adoptFd(socket).use {
-            FileOutputStream(it.fileDescriptor).write("$args\n".toByteArray())
-            val output = FileInputStream(it.fileDescriptor).bufferedReader()
-            while (true) {
-                val line = output.line() ?: throw IOException("Linux was closed")
-                if (line.startsWith("end ")) return line == "end 0"
-                onLine(line)
-            }
-        }
-    }
-
-    /** The next line, or its start: Linux must not fill the app's memory. */
-    private fun Reader.line(): String? {
-        val line = StringBuilder()
-        while (true) {
-            val c = read()
-            if (c < 0) return null
-            if (c == '\n'.code) return line.toString()
-            if (line.length < 1000) line.append(c.toChar())
-        }
-    }
+    private fun apk(args: String, onLine: (String) -> Unit): Boolean =
+        LinuxCall(LinuxCall.APPS, "sudo apk --wait 30 $args 2>&1").use { it.finish(onLine) }
 }

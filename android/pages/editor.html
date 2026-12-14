@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: MIT -->
+<!-- Copyright (c) 2026 Shreya Deshannavar -->
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Code</title>
+<style>
+  html, body { height: 100%; margin: 0; background: #15171c; }
+  body { display: flex; flex-direction: column; overflow: hidden; }
+  #text { flex: 1; min-height: 0; }
+  #keys { display: flex; overflow-x: auto; background: #20232b; scrollbar-width: none; }
+  #keys::-webkit-scrollbar { display: none; }
+  #keys button {
+    flex: 1 0 40px; height: 44px; border: 0; padding: 0 6px; background: none;
+    color: #e8eaf0; font: 16px monospace; -webkit-tap-highlight-color: #2a2e38;
+  }
+</style>
+<div id="text"></div>
+<div id="keys"></div>
+<script src="editor.js"></script>

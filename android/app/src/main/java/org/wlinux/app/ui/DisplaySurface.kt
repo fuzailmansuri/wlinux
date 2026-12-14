@@ -293,8 +293,13 @@ class DisplaySurface(context: Context, private val keys: KeySender) : SurfaceVie
 
     override fun onCreateInputConnection(outAttrs: EditorInfo): InputConnection {
         // A terminal-like field: no suggestions or autocorrect, no fullscreen editor.
-        outAttrs.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
-            InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        outAttrs.inputType = if (Build.MANUFACTURER.equals("Xiaomi", ignoreCase = true)) {
+            // There, anything like a password gets a keyboard of Xiaomi's instead of the user's.
+            InputType.TYPE_NULL
+        } else {
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD or
+                InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        }
         outAttrs.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             EditorInfo.IME_ACTION_NONE
         return Connection()

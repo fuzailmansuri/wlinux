@@ -135,5 +135,14 @@ Licensed under the Apache License, Version 2.0:
 https://www.apache.org/licenses/LICENSE-2.0
 
 ------------------------------------------------------------------------
+jiff-tzdb (https://github.com/BurntSushi/jiff), public domain (Unlicense), with the
+IANA Time Zone Database (https://www.iana.org/time-zones), public domain.
+
+------------------------------------------------------------------------
+CodeMirror (https://codemirror.net) and Lezer (https://lezer.codemirror.net), the text
+of the code editor, MIT License (above):
+Copyright (C) 2018 by Marijn Haverbeke <marijn@haverbeke.berlin>, Adrian Heine, and others
+
+------------------------------------------------------------------------
 GNU General Public License, version 2, for the programs named above:
 

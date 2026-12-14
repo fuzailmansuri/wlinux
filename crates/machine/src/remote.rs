@@ -85,9 +85,10 @@ pub fn serve(
     disks: Vec<Disk>,
     net: UnixDatagram,
     memory_mib: u32,
+    time_zone: &str,
 ) {
     let console = Arc::new(console);
-    let reason = match boot(&console, kernel, bundle, disks, net, memory_mib) {
+    let reason = match boot(&console, kernel, bundle, disks, net, memory_mib, time_zone) {
         Ok(Exit::Panic(message)) => format!("Linux crashed: {message}"),
         Ok(_) => String::new(),
         Err(e) => format!("Linux failed: {e:#}"),
@@ -105,6 +106,7 @@ fn boot(
     disks: Vec<Disk>,
     net: UnixDatagram,
     memory_mib: u32,
+    time_zone: &str,
 ) -> Result<Exit> {
     let handle = Handle::default();
     let (from_app, control) = (console.clone(), handle.clone());
@@ -138,5 +140,7 @@ fn boot(
             let _ = to_app.send(&[&[OUTPUT], chunk].concat());
         }
     });
-    run(&module, Bundle::parse(bundle)?, Config { memory_mib, disks, net: Some(net), output }, &handle)
+    let mut bundle = Bundle::parse(bundle)?;
+    bundle.set_time_zone(time_zone);
+    run(&module, bundle, Config { memory_mib, disks, net: Some(net), output }, &handle)
 }

@@ -19,7 +19,7 @@ The `.wasm` apps stay as they are.
 
 | Topic | Decision |
 | --- | --- |
-| Architecture | Rust core embedding wasmtime, called from a Kotlin app via JNI. No WebView. The real Linux kernel (v0.1) is one more wasm module run by that core. |
+| Architecture | Rust core embedding wasmtime, called from a Kotlin app via JNI. No WebView, except for the code editor's text (2026-12-15). The real Linux kernel (v0.1) is one more wasm module run by that core. |
 | Licence | Our code is MIT (2026-12-13). No GPL code may be copied into it. The kernel is a separate GPL-2.0 program in the APK: ship its licence and a link to its exact source. unkernel's `js/` and `web/` are MIT and may be translated with their notice. |
 | Focus | Android only for now (2026-12-13). The web version and iPhone are on hold; `web/` stays but new features need not work there. |
 | Apps | WASI preview1 core modules (`wasm32-wasip1`), all written in Rust. Bundled set + sideloaded `.wasm` with a manifest the user approves. |
@@ -292,13 +292,48 @@ Steps:
      an install, Linux closed during an install. Alpine's community packages are on.
      A C compiler (`apk add build-base`, 236 MB) works too, but is not in the list.
    - Reset done (in Settings).
+   - "Get apps" has 22 programs since 2026-12-14, all installed and started in the real
+     Linux. Left out after trying: Go (4 minutes to build one line), Rust (out of memory).
+   - "Linux home" in the Files app done 2026-12-14: the files made in Terminal, to open, add,
+     export, share, rename and delete. Linux starts if it is closed. Checked on the emulator,
+     with odd names and a 120 MB file.
+   - First real phone 2026-12-14: Redmi Note 8 (Android 11, 4 GB). Linux starts, typing and
+     Ctrl+C work. Xiaomi's own keyboard came up instead of the user's; changed, not yet
+     checked there.
+   - No browser (user's choice, 2026-12-15). Chromium was built in with wland, as unkernel
+     does it, and worked on the emulator, then taken out: an 800 MB download, 1 GB of memory,
+     48-102 s to open there, and phones have a faster one. If graphical programs come back:
+     let wland ask for only 4-10 frames a second (a long page took 18-30 s instead of 82), and
+     give Android keyboards' Enter and Backspace a `code`, without which wland ignores them.
+     Firefox was slower still.
+   - Code editor (2026-12-15): CodeMirror in a page of the app. Files of Linux and of the Files
+     app, tabs, colours for common languages, and a button that runs the file in Terminal and
+     first installs what that needs. It replaces the idea of VS Code, which Alpine does not
+     have. Checked on the emulator: rotation, Android ending the page, the app ended 2 s after
+     typing, Linux off while saving, Windows line ends, a line of 400,000 letters.
+   - The shared folder is also in Android's own Files app and file picker since 2026-12-15, as
+     "wlinux", with Linux closed too. Checked on the emulator: copying in, opening, renaming,
+     deleting, new folders. Not checked: Xiaomi's own file manager, which may not show it.
+   - `remote` (2026-12-15): logs a laptop in to the phone's Linux over Cloudflare's free tunnel,
+     with tmux to share one screen. No account. The address and password are new each time.
+     Checked in the app on the emulator: logging in through Cloudflare, a wrong password, root,
+     and `remote stop` with somebody logged in. The laptop needs `cloudflared`, which Alpine has
+     only in edge/testing. No Cloudflare account is in the app or needed. `docs/REMOTE.md` is
+     the guide, also for going from the phone to a laptop.
+   - Claude Code runs in Linux (tried on the laptop with 512 MB, 2026-12-15): `apk add nodejs npm
+     git`, then `npm install -g @anthropic-ai/claude-code`, 2 minutes and 312 MB; its first
+     screen after 4 s. Not tried: logging in, long sessions, a phone. Not in "Get apps" yet.
    - Backup and restore done 2026-12-14 (Settings): one `.tar.gz` with Linux and the Files
      app's folder, saved where the user chooses (Android's own file window; no account, no
      server). Checked on the emulator, mostly with Linux open: 570 MB saved in 12 s and
      restored in 9 s, everything back; leaving the app; the app killed during a backup or a
      restore; wrong and half-written files; a full phone. Linux stayed as it was each time
      it failed. The file is not encrypted. Not automatic.
-   - Seen: Linux's clock shows UTC, not the phone's time zone.
+   - Clock, storage and memory done 2026-12-14. Linux has the phone's time zone (read when
+     Linux starts; checked with `date`, Python and Node.js, India and New York). Settings
+     shows what Linux takes of the storage (up to 4 GB) and its memory limit (256 MB, or
+     512 MB on phones with more than 3 GB). What is deleted in Linux is free again on the
+     phone, and no longer in backups.
 5. Limits, licences, signing, Android developer verification, release.
 
 Not in v0.1: graphical Linux apps, sound, Debian, opening a Linux web server in the

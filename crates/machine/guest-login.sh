@@ -9,8 +9,10 @@ if ! grep -q ' 9p ' /proc/mounts; then
 		echo "The phone's files are not available in ~/Files."
 	# All of Alpine's programs, not only the main ones.
 	grep -q /community /etc/apk/repositories || sudo sed -i 's|^\(.*\)/main$|&\n\1/community|' /etc/apk/repositories
-	# "Get apps" (crates/machine/src/apps.rs): each call carries out one apk command.
-	(setsid sudo sh -c 'while :; do
-		busybox nc 10.0.2.2 565 -e sh -c "read -r args && apk --wait 30 \$args 2>&1; echo end \$?" || sleep 5
-	done' < /dev/null > /dev/null 2>&1 &)
+	# Each call carries out one command of the app's (crates/machine/src/calls.rs).
+	for port in 565 566; do
+		(setsid sh -c "while :; do
+			busybox nc 10.0.2.2 $port -e sh -c 'read -r c && eval \"\$c\"; echo end \$?' || sleep 5
+		done" < /dev/null > /dev/null 2>&1 &)
+	done
 fi

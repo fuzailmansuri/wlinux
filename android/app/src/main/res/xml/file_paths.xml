@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- FileProvider roots: only the user's home is ever shared out. -->
+<!-- FileProvider roots: only the user's files are ever shared out. -->
 <paths>
     <files-path name="home" path="rootfs/home/user/" />
+    <!-- Copies of files in Linux (LinuxFiles). -->
+    <cache-path name="linux" path="linux/" />
 </paths>

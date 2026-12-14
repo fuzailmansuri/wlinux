@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# The app's page (android/pages), in target/pages/: the code editor's text, with the
+# libraries it needs. Needs Node.js.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="$ROOT/target/pages"
+cd "$ROOT/android/pages"
+
+npm ci --ignore-scripts --no-audit --no-fund
+rm -rf "$OUT"
+# In words that WebViews from 2022 on understand.
+node_modules/.bin/esbuild editor.js --bundle --minify --target=chrome100 --legal-comments=none --outdir="$OUT"
+cp editor.html "$OUT"
+echo "ready: $OUT"

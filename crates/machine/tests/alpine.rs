@@ -6,13 +6,14 @@
 use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, UdpSocket};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use wasmtime::Module;
-use wlx_machine::{Apps, Bundle, Disk, backup, cable, engine, gateway, remote};
+use wlx_machine::{Bundle, Disk, Line, backup, cable, engine, gateway, remote};
 
 /// The compiled kernel, as it is in the APK.
 static KERNEL: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -29,7 +30,7 @@ struct Machine {
     output: Receiver<Vec<u8>>,
     reason: std::thread::JoinHandle<Option<String>>,
     allow_local: Arc<AtomicBool>,
-    apps: Arc<Apps>,
+    lines: Arc<[Line; 2]>,
 }
 
 impl Machine {
@@ -47,20 +48,20 @@ impl Machine {
         let allow_local = Arc::new(AtomicBool::new(false));
         let (allow, files) = (allow_local.clone(), data.with_file_name("shared"));
         let _ = std::fs::create_dir(&files); // there already after the first start
-        let apps = Arc::new(Apps::new());
-        let calls = apps.clone();
-        std::thread::spawn(move || gateway::run(far_end, &allow, Some(&files), Some(&calls)).unwrap());
+        let lines = Arc::new([Line::new(), Line::new()]);
+        let calls = lines.clone();
+        std::thread::spawn(move || gateway::run(far_end, &allow, Some(&files), &calls[..]).unwrap());
         let (ours, console) = cable().unwrap();
         LazyLock::force(&KERNEL);
         let thread = std::thread::Builder::new().stack_size(4 << 20);
-        thread.spawn(move || remote::serve(console, &KERNEL[..], &boot, disks, net, 256)).unwrap();
+        thread.spawn(move || remote::serve(console, &KERNEL[..], &boot, disks, net, 256, "Asia/Kolkata")).unwrap();
 
         let remote = Arc::new(remote::Remote::new(ours));
         remote.resize(132, 43);
         let (send, output) = channel();
         let r = remote.clone();
         let reason = std::thread::spawn(move || r.wait(|b| drop(send.send(b.to_vec()))));
-        let machine = Machine { remote, output, reason, allow_local, apps };
+        let machine = Machine { remote, output, reason, allow_local, lines };
         machine.wait_for("⇒");
         machine
     }
@@ -87,15 +88,21 @@ impl Machine {
         self.wait_for("done")
     }
 
-    /// An apk command from the app. What it prints, and its exit status.
+    /// A command from the app, and what it reads. What it prints, and its exit status.
+    fn call(&self, line: usize, command: &str, input: &[u8]) -> (Vec<u8>, i32) {
+        let mut call = self.lines[line].wait(Duration::from_secs(30)).expect("Linux calls");
+        call.write_all(&[command.as_bytes(), b"\n", input].concat()).unwrap();
+        let mut out = Vec::new();
+        call.read_to_end(&mut out).unwrap();
+        let text = String::from_utf8_lossy(&out).into_owned();
+        let (_, status) = text.trim_end().rsplit_once("end ").expect(&text);
+        out.truncate(out.len() - "end \n".len() - status.len());
+        (out, status.parse().unwrap())
+    }
+
     fn apk(&self, args: &str) -> (String, i32) {
-        let mut call = self.apps.wait(Duration::from_secs(30)).expect("Linux calls");
-        call.write_all(format!("{args}\n").as_bytes()).unwrap();
-        let mut out = String::new();
-        call.read_to_string(&mut out).unwrap();
-        let (_, status) = out.trim_end().rsplit_once("end ").expect(&out);
-        let status = status.parse().unwrap();
-        (out, status)
+        let (out, status) = self.call(0, &format!("sudo apk --wait 30 {args} 2>&1"), b"");
+        (String::from_utf8(out).unwrap(), status)
     }
 
     fn ended(self) -> Option<String> {
@@ -131,6 +138,10 @@ fn alpine_runs_programs_and_keeps_files() {
     let sum = m.shell("head -c 8000000 /dev/zero | sha256sum");
     assert!(sum.contains("6506614505e113daab08b3f894ca46d4d61867c7b007c413b47a669abe8aae67"), "{sum}");
     assert!(m.shell("stty size").contains("43 132"));
+    let clock = m.shell("date +%z-%Z; TZ=UTC0 date +%z; readlink /etc/localtime");
+    for part in ["+0530-IST", "+0000", "/usr/share/zoneinfo/Asia/Kolkata"] {
+        assert!(clock.contains(part), "{clock}");
+    }
     m.shell("echo still here > ~/note.txt");
     m.power_off();
 
@@ -287,4 +298,83 @@ fn a_backup_brings_linux_back() {
     m.power_off();
     std::fs::remove_dir_all(&dir).unwrap();
     std::fs::remove_dir_all(&new_dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel"]
+fn what_linux_deletes_frees_the_phones_storage() {
+    let (dir, data) = data_disk("space");
+    let taken = || std::fs::metadata(&data).unwrap().blocks() * 512 >> 20; // MiB
+
+    let m = Machine::boot(&data);
+    let before = taken();
+    m.shell("head -c 104857600 /dev/urandom > big; sync");
+    let full = taken();
+    m.shell("rm big; sync");
+    let end = Instant::now() + Duration::from_secs(20);
+    while taken() > before + 10 && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    println!("{before} MiB, {full} with the file, {} without", taken());
+    assert!(full >= before + 100 && taken() <= before + 10);
+    m.power_off();
+
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel"]
+fn the_app_sees_the_home_folder() {
+    let (dir, data) = data_disk("home");
+    let m = Machine::boot(&data);
+    // The commands of the app's LinuxFiles. Files are the user's, not root's.
+    let file = r#"~/'it'\''s $HOME; "mine"'"#;
+    assert_eq!(m.call(1, "mkdir ~/work && ln -s work ~/link && ln -s nowhere ~/broken", b"").1, 0);
+    assert_eq!(m.call(1, &format!("head -c 5 > {file}"), b"a\nb\0\xff").1, 0);
+    let (out, _) = m.call(1, "cd ~ && stat -L -c '%f %s %Y %n' -- *", b"");
+    let out = String::from_utf8(out).unwrap();
+    let find = |name: &str| out.lines().find(|l| l.splitn(4, ' ').nth(3) == Some(name)).map(|l| l[..4].to_string());
+    assert_eq!(find("work").as_deref(), Some("41ed"), "{out}");
+    assert_eq!(find("link").as_deref(), Some("41ed"));
+    assert_eq!(find("Files").map(|mode| mode.starts_with("41")), Some(true));
+    assert_eq!(find(r#"it's $HOME; "mine""#).as_deref(), Some("81a4"));
+    assert_eq!(find("broken"), None);
+    let (out, status) = m.call(1, &format!("stat -L -c %s {file} && head -c 4 {file}"), b"");
+    assert_eq!((&out[..], status), (&b"5\na\nb\0"[..], 0));
+    // Not over another file.
+    assert_ne!(m.call(1, &format!("[ ! -e ~/work ] && mv {file} ~/work"), b"").1, 0);
+    // As the code editor saves: all or nothing, the file keeps its mode, and a link leads to it.
+    let save = |name: &str, size: usize, text: &[u8]| {
+        let command = format!(
+            "f=$(realpath ~/'{name}') && t=\"$f.new~\" && {{ [ ! -e \"$f\" ] || cp -p \"$f\" \"$t\"; }}; \
+             head -c {size} > \"$t\"; [ \"$(stat -c %s \"$t\")\" = {size} ] && mv \"$t\" \"$f\" && sync || ! rm -f \"$t\""
+        );
+        m.call(1, &command, text).1
+    };
+    assert_eq!(save("a b.sh", 5, b"echo\n"), 0);
+    assert_eq!(m.call(1, "chmod 750 ~/'a b.sh' && ln -s 'a b.sh' ~/run", b"").1, 0);
+    assert_eq!(save("run", 3, b"hi\n"), 0);
+    assert_eq!(m.call(1, "cd ~ && cat 'a b.sh' && stat -c '%A %N' 'a b.sh' run && ls | grep -c '~'", b"").0, b"hi\n-rwxr-x--- a b.sh\nlrwxrwxrwx 'run' -> 'a b.sh'\n0\n");
+    // Before it types a command: whether Terminal waits for one.
+    let idle = "awk '$6 == $1 && $7 && $5 == $8 { f = 1 } END { exit !f }' /proc/[0-9]*/stat";
+    assert_eq!(m.call(1, idle, b"").1, 0);
+    m.remote.input(b"sleep 3\n");
+    std::thread::sleep(Duration::from_secs(1));
+    assert_eq!(m.call(1, idle, b"").1, 1);
+    std::thread::sleep(Duration::from_secs(3));
+    assert_eq!(m.call(1, idle, b"").1, 0);
+    // Both lines at once: a long install does not hold up the files.
+    let mut long = m.lines[0].wait(Duration::from_secs(30)).unwrap();
+    long.write_all(b"sleep 20\n").unwrap();
+    let start = Instant::now();
+    for _ in 0..10 {
+        assert_eq!(m.call(1, "cd ~/work && stat -L -c %n -- *", b"").1, 1);
+    }
+    println!("{:?} per call", start.elapsed() / 10);
+    assert!(start.elapsed() < Duration::from_secs(15));
+    // As the app deletes: a link, and not what it leads to.
+    assert_eq!(m.call(1, &format!("rm -rf ~/link {file}"), b"").1, 0);
+    assert!(m.shell("ls -l ~; id -un").contains("work"));
+    m.power_off();
+    std::fs::remove_dir_all(dir).unwrap();
 }

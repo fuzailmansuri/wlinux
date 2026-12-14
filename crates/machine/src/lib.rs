@@ -11,8 +11,8 @@
 //! files and the network cable given in [`Config`]. Every address the kernel
 //! passes is checked.
 
-mod apps;
 pub mod backup;
+mod calls;
 mod disk;
 mod files;
 pub mod gateway;
@@ -21,8 +21,9 @@ mod net;
 pub mod remote;
 mod sched;
 mod wasi;
+mod zone;
 
-pub use apps::Apps;
+pub use calls::Line;
 pub use disk::Disk;
 pub use net::cable;
 

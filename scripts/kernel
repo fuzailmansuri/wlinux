@@ -7,8 +7,8 @@
 
   WASM_OPT=/path/to/wasm-opt scripts/kernel
 
-Without WASM_OPT it only writes boot.wasm again, which also has our own
-crates/machine/guest-login.sh.
+Without WASM_OPT it only writes boot.wasm again, which also has our own files
+for Linux (layer()).
 
 Both come from a pinned unkernel release and are checked against the hashes
 below. They are separate programs under their own licences (the kernel:
@@ -88,10 +88,20 @@ def add_stacks(b):
     return out
 
 
-def archive(path, data):
-    """A cpio archive with one file, which Linux unpacks on top of its own."""
+def layer():
+    """Our own files for Linux, which lie over Alpine's: path, mode, content."""
+    ours = ROOT / "crates/machine"
+    return [
+        ("kw/layer/etc/profile.d/wlinux.sh", 0o100644, (ours / "guest-login.sh").read_bytes()),
+        ("kw/layer/usr/lib/kw/welcome", 0o100755, (ours / "guest-welcome.sh").read_bytes()),
+        ("kw/layer/usr/bin/remote", 0o100755, (ours / "guest-remote.sh").read_bytes()),
+    ]
+
+
+def archive(files):
+    """A cpio archive, which Linux unpacks on top of its own."""
     out = b""
-    for name, mode, data in [(path, 0o100644, data), ("TRAILER!!!", 0, b"")]:
+    for name, mode, data in [*files, ("TRAILER!!!", 0, b"")]:
         fields = [0, mode, 0, 0, 1, 0, len(data), 0, 0, 0, 0, len(name) + 1, 0]
         head = b"070701" + b"".join(b"%08x" % f for f in fields) + name.encode() + b"\0"
         out += head + bytes(-len(head) % 4) + data + bytes(-len(data) % 4)
@@ -108,8 +118,7 @@ def boot_files(b):
             length, name = read_leb(b, start)
             name, data = b[name:name + length], b[name + length:at]
             if name == b"unkernel.initrd":
-                script = (ROOT / "crates/machine/guest-login.sh").read_bytes()
-                data += bytes(-len(data) % 4) + archive("kw/layer/etc/profile.d/wlinux.sh", script)
+                data += bytes(-len(data) % 4) + archive(layer())
             if name.startswith(b"unkernel."):
                 body = leb(length) + name + data
                 out += b"\0" + leb(len(body)) + body

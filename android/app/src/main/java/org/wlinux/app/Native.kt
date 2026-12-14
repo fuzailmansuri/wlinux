@@ -130,10 +130,10 @@ object Native {
     /** Shows what the machine writes until it ends. Blocks. */
     external fun serveLinux()
 
-    /** A socket (a file descriptor, now the caller's) that takes one `apk` command in the
-     *  running machine: send its arguments in a line, then read what it prints until the
-     *  last line, "end" and the exit status. -1 if Linux does not answer. Blocks. */
-    external fun linuxApk(): Int
+    /** A socket (a file descriptor, now the caller's) that takes one shell command in the
+     *  running machine: send it in a line, then read what it prints until the last line,
+     *  "end" and the exit status. [line] is 0 to 2. -1 if Linux does not answer. Blocks. */
+    external fun callLinux(line: Int): Int
 
     /** Linux writes its files to the disk now. May block. */
     external fun syncLinux()
@@ -156,6 +156,7 @@ object Native {
 
     /** In the isolated process: the machine itself. [fds] (taken over): console, net, disk, then
      *  the files with the kernel, the boot files and the system disk, each a start and a length
-     *  in [ranges]. Blocks until the machine ends. */
-    external fun runLinux(fds: IntArray, ranges: LongArray, memoryMib: Int)
+     *  in [ranges]. [timeZone] is the phone's, like "Asia/Kolkata". Blocks until the machine
+     *  ends. */
+    external fun runLinux(fds: IntArray, ranges: LongArray, memoryMib: Int, timeZone: String)
 }

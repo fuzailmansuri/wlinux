@@ -172,6 +172,7 @@ abstract class UserlandRootfs : DefaultTask() {
 /**
  * assets/machine, the Linux machine (crates/machine): its boot files, Alpine's system disk, and
  * the kernel compiled for each 64-bit ABI. scripts/kernel fetches them into target/machine.
+ * assets/pages: android/pages, from scripts/pages.
  */
 abstract class LinuxAssets : DefaultTask() {
     @get:Input abstract val abis: ListProperty<String>
@@ -188,6 +189,8 @@ abstract class LinuxAssets : DefaultTask() {
         val machine = workspace.get().asFile.resolve("target/machine")
         val kernel = machine.resolve("kernel.wasm")
         if (!kernel.isFile) throw GradleException("The Linux kernel is missing: run scripts/kernel first")
+        val pages = workspace.get().asFile.resolve("target/pages")
+        if (!pages.isDirectory) throw GradleException("The app's pages are missing: run scripts/pages first")
         val abis64 = abis.get().filter { it != "armeabi-v7a" }
         exec.exec {
             workingDir = workspace.get().asFile
@@ -198,6 +201,7 @@ abstract class LinuxAssets : DefaultTask() {
         }
         val out = outputDir.get().asFile
         out.deleteRecursively()
+        pages.copyRecursively(out.resolve("pages"))
         val assets = out.resolve("machine")
         machine.resolve("boot.wasm").copyTo(assets.resolve("boot.img"))
         (listOf("alpine.erofs") + abis64.map { "kernel-$it.cwz" }).forEach { machine.resolve(it).copyTo(assets.resolve(it)) }

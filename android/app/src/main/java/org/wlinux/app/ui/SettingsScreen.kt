@@ -47,6 +47,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -97,6 +100,7 @@ private fun SettingsMain(
             if (Machine.supported(context)) {
                 item { SectionHeader("Linux") }
                 item { LocalNetworkRow() }
+                item { SpaceRows() }
                 item { BackupRows() }
                 item { ActionRow("Reset Linux", "Delete every program and file in it and start fresh") { resetting = true } }
             }
@@ -175,6 +179,25 @@ private fun LocalNetworkRow() {
         Machine.setLocalNetwork(context, on)
     }
 }
+
+/** How much of the phone Linux takes, and how much it may take. */
+@Composable
+private fun SpaceRows() {
+    val context = LocalContext.current
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val used by produceState(Machine.storage(context)) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                value = Machine.storage(context)
+                delay(1000)
+            }
+        }
+    }
+    ActionRow("Storage", "Linux uses ${size(used)} and can grow to 4 GB. This phone has ${size(context.filesDir.usableSpace)} free.") {}
+    ActionRow("Memory", "Linux can use up to ${Machine.memoryMib(context)} MB, only while it is open") {}
+}
+
+private fun size(bytes: Long) = if (bytes < 1L shl 30) "${bytes shr 20} MB" else "%.1f GB".format(bytes / (1 shl 30).toDouble())
 
 /** "Back up" and "Restore": a question first, then Android's window to choose the file. */
 @Composable

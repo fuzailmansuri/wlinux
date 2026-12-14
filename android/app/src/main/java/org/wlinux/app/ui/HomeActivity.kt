@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -32,7 +33,7 @@ import org.wlinux.app.ui.theme.WlinuxTheme
 
 /** The launcher: home screen, app grid, task switcher, settings, files, Linux programs and sideloading. */
 class HomeActivity : ComponentActivity() {
-    private enum class Screen { HOME, SETTINGS, FILES, GET_APPS }
+    private enum class Screen { HOME, SETTINGS, FILES, GET_APPS, CODE }
 
     private var resumes by mutableIntStateOf(0)
     private var sideload by mutableStateOf<Uri?>(null)
@@ -50,7 +51,7 @@ class HomeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, GET_APPS, FILES, SETTINGS)
+        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, GET_APPS, CODE, FILES, SETTINGS)
         if (savedInstanceState == null) {
             sideload = viewedPackage(intent)
             openedToSideload = sideload != null
@@ -64,13 +65,17 @@ class HomeActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Safety net: Android 12+ may refuse the start from WlinuxApp.onCreate (background).
         WlinuxService.start(this)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         viewedPackage(intent)?.let { sideload = it }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        Editor.saveAll(this) // Android may end the app while it is not visible
     }
 
     override fun onResume() {
@@ -93,6 +98,9 @@ class HomeActivity : ComponentActivity() {
     private fun Root() {
         val status by WlinuxService.state.collectAsState()
         var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
+        /** Whether going back from the editor leads to Files, at the folder that was open. */
+        var fromFiles by rememberSaveable { mutableStateOf(false) }
+        val places = rememberSaveableStateHolder()
         var reloads by remember { mutableIntStateOf(0) }
         var apps by remember { mutableStateOf(emptyList<AppInfo>()) }
         var desktop by remember { mutableStateOf(false) }
@@ -121,7 +129,24 @@ class HomeActivity : ComponentActivity() {
                 onInstall = { picker.launch(arrayOf("*/*")) },
                 onAppsChanged = { reloads++ },
             )
-            screen == Screen.FILES -> FilesScreen(onBack = { screen = Screen.HOME })
+            screen == Screen.FILES -> places.SaveableStateProvider(Screen.FILES) {
+                FilesScreen(
+                    resumes,
+                    onEdit = {
+                        fromFiles = true
+                        screen = Screen.CODE
+                    },
+                    onBack = {
+                        places.removeState(Screen.FILES)
+                        screen = Screen.HOME
+                    },
+                )
+            }
+            screen == Screen.CODE -> EditorScreen(
+                onFiles = { screen = Screen.FILES },
+                onTerminal = { startActivity(DisplayActivity.terminal(this)) },
+                onBack = { screen = if (fromFiles) Screen.FILES else Screen.HOME },
+            )
             screen == Screen.GET_APPS -> GetAppsScreen(
                 resumes,
                 onBack = { screen = Screen.HOME },
@@ -136,6 +161,10 @@ class HomeActivity : ComponentActivity() {
                     when (tile.id) {
                         TERMINAL -> startActivity(DisplayActivity.terminal(this))
                         GET_APPS -> screen = Screen.GET_APPS
+                        CODE -> {
+                            fromFiles = false
+                            screen = Screen.CODE
+                        }
                         FILES -> screen = Screen.FILES
                         SETTINGS -> screen = Screen.SETTINGS
                         else -> startActivity(DisplayActivity.launch(this, tile.id))

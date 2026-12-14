@@ -9,6 +9,7 @@ import android.os.Looper
 import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import java.util.TimeZone
 import kotlin.concurrent.thread
 import org.wlinux.app.Native
 
@@ -31,7 +32,7 @@ class MachineService : Service() {
         val fds = passed + parts.map { it.parcelFileDescriptor }
         val ranges = parts.flatMap { listOf(it.startOffset, it.length) }
         thread(name = "linux-main") {
-            Native.runLinux(fds.map { it.detachFd() }.toIntArray(), ranges.toLongArray(), memoryMib)
+            Native.runLinux(fds.map { it.detachFd() }.toIntArray(), ranges.toLongArray(), memoryMib, TimeZone.getDefault().id)
             // The next machine gets a new process. This one's end also frees the disk.
             Process.killProcess(Process.myPid())
         }

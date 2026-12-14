@@ -13,9 +13,14 @@ import android.os.Messenger
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.os.RemoteException
+import android.system.ErrnoException
+import android.system.Os
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import kotlin.concurrent.thread
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
 import org.wlinux.app.Native
 
 /**
@@ -43,6 +48,22 @@ object Machine {
 
     internal fun disk(context: Context) = File(context.filesDir, "linux.disk").path
 
+    /** Bytes of the phone's storage that Linux has taken. It may take up to 4 GB, the size
+     *  of its disk. */
+    fun storage(context: Context): Long = try {
+        Os.stat(disk(context)).st_blocks * 512
+    } catch (_: ErrnoException) {
+        0 // not used yet
+    }
+
+    /** What Linux has for its programs. */
+    fun memoryMib(context: Context): Int {
+        val memory = ActivityManager.MemoryInfo()
+        context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
+        // Half of a small phone's memory would push everything else out.
+        return if (memory.totalMem > 3L shl 30) 512 else 256
+    }
+
     private fun prefs(context: Context) = context.getSharedPreferences("linux", Context.MODE_PRIVATE)
 
     /** Whether Linux may connect to devices in the phone's own network. */
@@ -67,12 +88,14 @@ object Machine {
         return opened[0]
     }
 
-    private fun start(context: Context, fds: ArrayList<ParcelFileDescriptor>) {
-        // Half of a small phone's memory would push everything else out.
-        val memory = ActivityManager.MemoryInfo()
-        context.getSystemService(ActivityManager::class.java).getMemoryInfo(memory)
-        val memoryMib = if (memory.totalMem > 3L shl 30) 512 else 256
+    /** Has Linux running, for a [LinuxCall]. Blocks. */
+    fun ensure(context: Context) {
+        // Opened from home before the core finished starting.
+        runBlocking { WlinuxService.state.first { it != WlinuxService.State.Starting } }
+        if (open(context) < 0) throw IOException("Linux could not start")
+    }
 
+    private fun start(context: Context, fds: ArrayList<ParcelFileDescriptor>) {
         // With our copies closed, the sockets tell us when the machine's process ends.
         fun closeOurs() = fds.forEach { it.close() }
         val connection = object : ServiceConnection {
@@ -81,7 +104,7 @@ object Machine {
             override fun onServiceConnected(name: ComponentName, service: IBinder) {
                 if (sent) return // Android restarted the process, but its machine is gone
                 sent = true
-                val message = Message.obtain(null, 0, memoryMib, 0)
+                val message = Message.obtain(null, 0, memoryMib(context), 0)
                 message.data = Bundle().apply { putParcelableArrayList(FDS, fds) }
                 try {
                     Messenger(service).send(message)

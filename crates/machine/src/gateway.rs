@@ -6,14 +6,14 @@
 //! network. It runs outside the sandbox and treats each frame as hostile.
 //!
 //!   10.0.2.2   router and DHCP server, the shared folder ([`crate::files`]), and
-//!              where Linux asks what to install ([`crate::apps`])
+//!              where Linux takes the app's commands ([`crate::calls`])
 //!   10.0.2.3   DNS server: IPv4 addresses only, asked through the system
 //!   10.0.2.15  Linux
 //!
 //! Not offered: IPv6, UDP other than DHCP and DNS, ping beyond the router, and
 //! connections from outside to Linux.
 
-use crate::apps::{self, Apps};
+use crate::calls::{self, Line};
 use crate::files::{self, Folder};
 use crate::net::{GUEST_MAC, MAX_FRAME};
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
@@ -42,7 +42,6 @@ const MASK: Ipv4Addr = Ipv4Addr::new(255, 255, 255, 0);
 const ROUTER_MAC: [u8; 6] = [2, 0, 0, 0, 2, 2];
 
 const FILES: SocketAddrV4 = SocketAddrV4::new(ROUTER, files::PORT);
-const APPS: SocketAddrV4 = SocketAddrV4::new(ROUTER, apps::PORT);
 
 const MAX_CONNECTIONS: usize = 128;
 const MAX_LOOKUPS: usize = 32;
@@ -167,20 +166,20 @@ struct Gateway<'a> {
     wake: (UnixDatagram, Arc<UnixDatagram>),
     allow_local: &'a AtomicBool,
     folder: Option<Folder>,
-    apps: Option<&'a Apps>,
+    lines: &'a [Line],
     start: std::time::Instant,
 }
 
 /// Serves the machine at the other end of `cable` until that end closes.
 /// `allow_local` opens the local network to new connections, and `folder` is
-/// shared with Linux, to read and write. `apps` gets its calls.
+/// shared with Linux, to read and write. `lines` get its calls.
 pub fn run(
     cable: UnixDatagram,
     allow_local: &AtomicBool,
     folder: Option<&Path>,
-    apps: Option<&Apps>,
+    lines: &[Line],
 ) -> io::Result<()> {
-    Gateway::new(cable, allow_local, folder.map(Folder::new), apps)?.serve()
+    Gateway::new(cable, allow_local, folder.map(Folder::new), lines)?.serve()
 }
 
 impl<'a> Gateway<'a> {
@@ -188,7 +187,7 @@ impl<'a> Gateway<'a> {
         socket: UnixDatagram,
         allow_local: &'a AtomicBool,
         folder: Option<Folder>,
-        apps: Option<&'a Apps>,
+        lines: &'a [Line],
     ) -> io::Result<Self> {
         socket.set_nonblocking(true)?;
         let mut cable = Cable { socket, received: None, to_send: VecDeque::new() };
@@ -230,7 +229,7 @@ impl<'a> Gateway<'a> {
             wake: (wake.0, Arc::new(wake.1)),
             allow_local,
             folder,
-            apps,
+            lines,
             start: std::time::Instant::now(),
         })
     }
@@ -346,7 +345,7 @@ impl<'a> Gateway<'a> {
     /// the address is refused, which smoltcp does when no socket listens.
     fn open(&mut self, guest_port: u16, to: SocketAddrV4) -> Result<Option<SocketHandle>, Full> {
         let known = self.connections.iter().any(|c| c.guest_port == guest_port && c.to == to);
-        let ours = (self.folder.is_some() && to == FILES) || (self.apps.is_some() && to == APPS);
+        let ours = (self.folder.is_some() && to == FILES) || self.line(to).is_some();
         if known || !(ours || allowed(*to.ip(), self.allow_local.load(Relaxed))) || to.port() == 0 {
             return Ok(None);
         }
@@ -373,14 +372,19 @@ impl<'a> Gateway<'a> {
         Ok(Some(socket))
     }
 
+    fn line(&self, to: SocketAddrV4) -> Option<&'a Line> {
+        let number = to.port().checked_sub(calls::PORT).filter(|_| *to.ip() == ROUTER)?;
+        self.lines.get(usize::from(number))
+    }
+
     fn connect(&self, id: u64, to: SocketAddrV4) -> bool {
         if let (Some(folder), FILES) = (self.folder.clone(), to) {
             return self.helper(move || {
                 Event::Connected(id, folder.connect().and_then(|s| s.set_nonblocking(true).map(|()| s)))
             });
         }
-        if let (Some(apps), APPS) = (self.apps, to) {
-            return self.events.0.send(Event::Connected(id, apps.connect())).is_ok();
+        if let Some(line) = self.line(to) {
+            return self.events.0.send(Event::Connected(id, line.connect())).is_ok();
         }
         let allow_local = self.allow_local.load(Relaxed);
         self.helper(move || {

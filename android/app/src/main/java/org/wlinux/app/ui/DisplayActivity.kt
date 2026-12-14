@@ -101,7 +101,7 @@ class DisplayActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        // Android may restore this activity in a fresh process whose WlinuxApp could not start it.
+        // Android may restore this activity in a fresh process.
         WlinuxService.start(this)
         if (WlinuxService.state.value == WlinuxService.State.Ready) desktopMode = Native.isDesktopMode()
         val generation = listenerGeneration.incrementAndGet()
