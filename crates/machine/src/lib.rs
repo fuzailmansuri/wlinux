@@ -12,6 +12,7 @@
 //! passes is checked.
 
 mod apps;
+pub mod backup;
 mod disk;
 mod files;
 pub mod gateway;

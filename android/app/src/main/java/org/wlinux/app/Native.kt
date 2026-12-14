@@ -143,6 +143,17 @@ object Native {
     /** Deletes the disk; false if it is in use. Blocks. */
     external fun resetLinux(disk: String): Boolean
 
+    /** Closes the machine if it is running, then writes a backup of its [disk] and the folder
+     *  [files] to [fd]. Returns what to tell the user, "" if all went well. Blocks. */
+    external fun saveLinux(disk: String, files: String, fd: Int): String?
+
+    /** Closes the machine if it is running, then replaces it with the backup in [fd]. Files of
+     *  the backup go into [files], over those with the same names. Returns the same. Blocks. */
+    external fun restoreLinux(disk: String, files: String, fd: Int): String?
+
+    /** The bytes that [saveLinux] or [restoreLinux] has come to. */
+    external fun linuxCopied(): Long
+
     /** In the isolated process: the machine itself. [fds] (taken over): console, net, disk, then
      *  the files with the kernel, the boot files and the system disk, each a start and a length
      *  in [ranges]. Blocks until the machine ends. */

@@ -128,5 +128,12 @@ SOFTWARE.
 smoltcp (https://github.com/smoltcp-rs/smoltcp), BSD Zero Clause License (0BSD).
 
 ------------------------------------------------------------------------
+tar-rs (https://github.com/composefs/tar-rs), copyright the tar-rs Project
+Contributors, and filetime (https://github.com/alexcrichton/filetime), copyright
+Alex Crichton.
+Licensed under the Apache License, Version 2.0:
+https://www.apache.org/licenses/LICENSE-2.0
+
+------------------------------------------------------------------------
 GNU General Public License, version 2, for the programs named above:
 

@@ -4,11 +4,11 @@
 //! joined by sockets that Kotlin passes over.
 
 use std::fs::{File, TryLockError};
-use std::io::{self, Read};
+use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -19,7 +19,7 @@ use jni::sys::{jboolean, jint, jlong};
 use wlx_api::{Compositor, TtyPort, TtySink, WindowId};
 use wlx_display::Display;
 use wlx_machine::remote::{Remote, serve};
-use wlx_machine::{Apps, Bundle, Disk, cable, gateway};
+use wlx_machine::{Apps, Bundle, Disk, backup, cable, gateway};
 
 use crate::{call, start_logging, sys};
 
@@ -35,6 +35,8 @@ static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
 static ALLOW_LOCAL: AtomicBool = AtomicBool::new(false);
 /// Linux's calls for what to install.
 static APPS: Apps = Apps::new();
+/// Bytes that the backup being saved or restored has come to.
+static COPIED: AtomicU64 = AtomicU64::new(0);
 /// How long a machine that is starting may take until it calls.
 const START_TIME: Duration = Duration::from_secs(60);
 /// How long a machine that is stopping may take.
@@ -95,6 +97,7 @@ fn open(display: &Arc<Display>, disk: &Path, files: PathBuf, mut boot: Asset) ->
         running = self::running();
     }
 
+    backup::clean(disk);
     if !disk.exists() {
         let mut bundle = Vec::new();
         boot.read_to_end(&mut bundle)?;
@@ -145,6 +148,42 @@ fn reset(path: &Path) -> anyhow::Result<bool> {
         std::fs::remove_file(path)?;
     }
     Ok(true)
+}
+
+/// Closes Linux if it is running, then does something with its disk. Linux
+/// cannot start in the meantime.
+fn while_closed<T>(display: &Display, disk: &Path, work: impl FnOnce(Option<File>) -> io::Result<T>) -> io::Result<T> {
+    let deadline = Instant::now() + STOP_TIME;
+    let busy = || io::Error::from(ErrorKind::ResourceBusy);
+    let mut running = running();
+    if let Some(window) = running.as_ref().map(|r| r.window) {
+        display.close(window);
+    }
+    while running.is_some() {
+        if Instant::now() > deadline {
+            return Err(busy());
+        }
+        drop(running);
+        std::thread::sleep(Duration::from_millis(50));
+        running = self::running();
+    }
+    let file = if disk.exists() { Some(lock_disk(disk, deadline).map_err(|_| busy())?) } else { None };
+    COPIED.store(0, Relaxed);
+    work(file)
+}
+
+/// What to tell the user. Empty if all went well.
+fn outcome(result: io::Result<()>) -> String {
+    let Err(e) = result else { return String::new() };
+    log::error!("backup: {e}");
+    match e.kind() {
+        ErrorKind::StorageFull => "There is not enough free space.".into(),
+        ErrorKind::ResourceBusy => "Linux is still closing. Please try again.".into(),
+        ErrorKind::InvalidData | ErrorKind::InvalidInput | ErrorKind::UnexpectedEof => {
+            "This file is not a wlinux backup, or it is damaged.".into()
+        }
+        _ => format!("It did not work: {e}."),
+    }
 }
 
 /// # Safety
@@ -258,6 +297,61 @@ pub extern "system" fn Java_org_wlinux_app_Native_resetLinux<'a>(
             false
         }))
     })
+}
+
+/// Closes Linux and writes a backup of it and of the folder `files` to `fd`.
+/// Returns what to tell the user, or nothing if all went well.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_saveLinux<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    disk: JString<'a>,
+    files: JString<'a>,
+    fd: jint,
+) -> JString<'a> {
+    call(&mut env, |env| {
+        let (disk, files) = (disk.try_to_string(env)?, files.try_to_string(env)?);
+        let Some(s) = sys() else { return env.new_string("wlinux is still starting.") };
+        // SAFETY: Kotlin keeps the descriptor open during this call.
+        let out = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map(File::from);
+        let saved = while_closed(&s.display, Path::new(&disk), |disk| {
+            let mut disk = disk.ok_or(ErrorKind::NotFound)?;
+            let mut out = io::BufWriter::with_capacity(256 << 10, out?);
+            backup::save(&mut disk, Path::new(&files), &mut out, &COPIED)?;
+            out.flush()
+        });
+        env.new_string(match saved {
+            Err(e) if e.kind() == ErrorKind::NotFound => "Linux has not been used yet, so there is nothing to save.".into(),
+            saved => outcome(saved),
+        })
+    })
+}
+
+/// Closes Linux and replaces it with the backup in `fd`. Returns the same.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_restoreLinux<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    disk: JString<'a>,
+    files: JString<'a>,
+    fd: jint,
+) -> JString<'a> {
+    call(&mut env, |env| {
+        let (disk, files) = (disk.try_to_string(env)?, files.try_to_string(env)?);
+        let Some(s) = sys() else { return env.new_string("wlinux is still starting.") };
+        // SAFETY: Kotlin keeps the descriptor open during this call.
+        let backup = unsafe { BorrowedFd::borrow_raw(fd) }.try_clone_to_owned().map(File::from);
+        let disk = Path::new(&disk);
+        env.new_string(outcome(while_closed(&s.display, disk, |_locked| {
+            let backup = io::BufReader::with_capacity(256 << 10, backup?);
+            backup::restore(backup, disk, Path::new(&files), &COPIED)
+        })))
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_linuxCopied<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) -> jlong {
+    call(&mut env, |_| Ok(COPIED.load(Relaxed) as jlong))
 }
 
 // ---------------------------------------------------------------- in the isolated process

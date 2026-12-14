@@ -3,7 +3,10 @@ package org.wlinux.app.ui
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -27,9 +30,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -43,10 +48,12 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.runtime.LinuxBackup
 import org.wlinux.app.runtime.Machine
 import org.wlinux.app.ui.theme.Wl
 import java.io.IOException
@@ -90,6 +97,7 @@ private fun SettingsMain(
             if (Machine.supported(context)) {
                 item { SectionHeader("Linux") }
                 item { LocalNetworkRow() }
+                item { BackupRows() }
                 item { ActionRow("Reset Linux", "Delete every program and file in it and start fresh") { resetting = true } }
             }
             item { SectionHeader("Apps") }
@@ -165,6 +173,57 @@ private fun LocalNetworkRow() {
     ) { on ->
         allow = on
         Machine.setLocalNetwork(context, on)
+    }
+}
+
+/** "Back up" and "Restore": a question first, then Android's window to choose the file. */
+@Composable
+private fun BackupRows() {
+    val context = LocalContext.current.applicationContext
+    val state by LinuxBackup.state.collectAsState()
+    var asking by rememberSaveable { mutableStateOf<Boolean?>(null) } // true: to save
+    val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/gzip")) { uri ->
+        if (uri != null) LinuxBackup.save(context, uri)
+    }
+    val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) LinuxBackup.restore(context, uri)
+    }
+    ActionRow("Back up", "Save your Linux and your files in one file") { asking = true }
+    ActionRow("Restore", "Bring them back from a backup, also on a new phone") { asking = false }
+
+    asking?.let { saving ->
+        AlertDialog(
+            onDismissRequest = { asking = null },
+            title = { Text(if (saving) "Back up Linux?" else "Restore a backup?") },
+            text = {
+                Text(
+                    if (saving) "Everything in Linux and in the Files app is saved in one file. You choose where, for example in Downloads or Google Drive.\n\nLinux is closed for this: save your work in Terminal first."
+                    else "The Linux on this phone is replaced: its programs and files are deleted. In the Files app, files with the same names are replaced and the others stay.\n\nOnly restore a backup that you made yourself."
+                )
+            },
+            confirmButton = {
+                TextButton({
+                    asking = null
+                    if (saving) save.launch("wlinux-backup-${DateFormat.format("yyyy-MM-dd", System.currentTimeMillis())}.tar.gz") else restore.launch(arrayOf("*/*"))
+                }) { Text(if (saving) "Choose where" else "Choose the backup", color = if (saving) Wl.accent else Wl.danger) }
+            },
+            dismissButton = { TextButton({ asking = null }) { Text("Cancel") } },
+        )
+    }
+
+    state?.let { now ->
+        val megabytes by produceState(0L, now) {
+            while (now.result == null) {
+                value = Native.linuxCopied() shr 20
+                delay(300)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = { if (now.result != null) LinuxBackup.close() },
+            title = { Text(if (now.saving) "Back up" else "Restore") },
+            text = { Text(now.result ?: "${if (now.saving) "Saving" else "Restoring"}… $megabytes MB") },
+            confirmButton = { if (now.result != null) TextButton({ LinuxBackup.close() }) { Text("OK") } },
+        )
     }
 }
 

@@ -292,6 +292,12 @@ Steps:
      an install, Linux closed during an install. Alpine's community packages are on.
      A C compiler (`apk add build-base`, 236 MB) works too, but is not in the list.
    - Reset done (in Settings).
+   - Backup and restore done 2026-12-14 (Settings): one `.tar.gz` with Linux and the Files
+     app's folder, saved where the user chooses (Android's own file window; no account, no
+     server). Checked on the emulator, mostly with Linux open: 570 MB saved in 12 s and
+     restored in 9 s, everything back; leaving the app; the app killed during a backup or a
+     restore; wrong and half-written files; a full phone. Linux stayed as it was each time
+     it failed. The file is not encrypted. Not automatic.
    - Seen: Linux's clock shows UTC, not the phone's time zone.
 5. Limits, licences, signing, Android developer verification, release.
 

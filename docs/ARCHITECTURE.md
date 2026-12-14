@@ -259,6 +259,10 @@ The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm modul
 - "Get apps" (`LinuxApps`, `GetAppsScreen`): Linux calls 10.0.2.2:565 and waits
   (`guest-login.sh`); each call carries out one `apk` command of the app's and returns
   what it prints (`apps.rs`, `Native.linuxApk`). The app never types into the terminal.
+- A backup (`backup.rs`, `LinuxBackup`) is a `.tar.gz` with the disk as a sparse file and
+  the Files app's folder, written with Linux closed to a document the user chooses. One to
+  restore may come from anyone: it is unpacked and checked in `linux.restore/` first, only
+  plain files and folders are taken, and then it replaces the disk with a rename.
 - What comes out of the isolated process is hostile input to all of these.
 - `scripts/kernel` fetches the kernel and Alpine into target/machine; Gradle packs them.
 

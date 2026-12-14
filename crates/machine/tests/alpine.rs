@@ -7,12 +7,12 @@ use std::fs::File;
 use std::io::{Read, Write};
 use std::net::{TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use wasmtime::Module;
-use wlx_machine::{Apps, Bundle, Disk, cable, engine, gateway, remote};
+use wlx_machine::{Apps, Bundle, Disk, backup, cable, engine, gateway, remote};
 
 /// The compiled kernel, as it is in the APK.
 static KERNEL: LazyLock<Vec<u8>> = LazyLock::new(|| {
@@ -259,4 +259,32 @@ fn the_app_installs_and_removes_programs() {
     assert!(m.shell("command -v nano || echo none").contains("none\r\n"));
     m.power_off();
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+#[ignore = "needs scripts/kernel and the internet"]
+fn a_backup_brings_linux_back() {
+    let (dir, data) = data_disk("backup");
+    let m = Machine::boot(&data);
+    assert_eq!(m.apk("add nano").1, 0);
+    m.shell("echo mine > ~/note.txt; echo shared > ~/Files/shared.txt");
+    m.power_off();
+    let copied = AtomicU64::new(0);
+    let file = dir.join("backup.tar.gz");
+    backup::save(&mut File::open(&data).unwrap(), &dir.join("shared"), File::create(&file).unwrap(), &copied).unwrap();
+    println!("{} bytes, packed from {}", file.metadata().unwrap().len(), copied.load(Relaxed));
+
+    // On another phone, where Linux has been used too.
+    let (new_dir, new_data) = data_disk("restore");
+    let m = Machine::boot(&new_data);
+    m.shell("echo other > ~/other.txt");
+    m.power_off();
+    backup::restore(File::open(&file).unwrap(), &new_data, &new_dir.join("shared"), &copied).unwrap();
+    let m = Machine::boot(&new_data);
+    let out = m.shell("cat ~/note.txt ~/Files/shared.txt; nano --version; ls ~");
+    assert!(out.contains("mine") && out.contains("shared") && out.contains("GNU nano"), "{out}");
+    assert!(!out.contains("other.txt"), "{out}");
+    m.power_off();
+    std::fs::remove_dir_all(&dir).unwrap();
+    std::fs::remove_dir_all(&new_dir).unwrap();
 }

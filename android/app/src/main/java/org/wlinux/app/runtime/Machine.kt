@@ -41,7 +41,7 @@ object Machine {
 
     fun supported(context: Context): Boolean = supported ?: (kernel(context) != null).also { supported = it }
 
-    private fun disk(context: Context) = File(context.filesDir, "linux.disk").path
+    internal fun disk(context: Context) = File(context.filesDir, "linux.disk").path
 
     private fun prefs(context: Context) = context.getSharedPreferences("linux", Context.MODE_PRIVATE)
 
