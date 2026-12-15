@@ -5,16 +5,21 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
+import androidx.annotation.DrawableRes
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -41,10 +47,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -67,19 +75,20 @@ private enum class SettingsPage { MAIN, LOG, LICENCES }
 private const val MAX_SHARED_CHARS = 200_000
 
 @Composable
-fun SettingsScreen(apps: List<AppInfo>, onBack: () -> Unit, onInstall: () -> Unit, onAppsChanged: () -> Unit) {
+fun SettingsScreen(apps: List<AppInfo>, onGo: (String) -> Unit, onLight: (Boolean) -> Unit, onInstall: () -> Unit, onAppsChanged: () -> Unit) {
     var page by rememberSaveable { mutableStateOf(SettingsPage.MAIN) }
     when (page) {
         SettingsPage.LOG -> LogScreen(onBack = { page = SettingsPage.MAIN })
         SettingsPage.LICENCES -> LicencesScreen(onBack = { page = SettingsPage.MAIN })
-        SettingsPage.MAIN -> SettingsMain(apps, onBack, onInstall, onAppsChanged, onPage = { page = it })
+        SettingsPage.MAIN -> SettingsMain(apps, onGo, onLight, onInstall, onAppsChanged, onPage = { page = it })
     }
 }
 
 @Composable
 private fun SettingsMain(
     apps: List<AppInfo>,
-    onBack: () -> Unit,
+    onGo: (String) -> Unit,
+    onLight: (Boolean) -> Unit,
     onInstall: () -> Unit,
     onAppsChanged: () -> Unit,
     onPage: (SettingsPage) -> Unit,
@@ -93,28 +102,42 @@ private fun SettingsMain(
     val bundled = remember { context.assets.list("rootfs/etc/apps").orEmpty().map { it.removeSuffix(".toml") }.toSet() }
 
     Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        TopBar("Settings", onBack)
-        LazyColumn(Modifier.fillMaxSize()) {
-            item { SectionHeader("Display") }
-            item { DesktopModeRow() }
-            if (Machine.supported(context)) {
-                item { SectionHeader("Linux") }
-                item { LocalNetworkRow() }
-                item { SpaceRows() }
-                item { BackupRows() }
-                item { ActionRow("Reset Linux", "Delete every program and file in it and start fresh") { resetting = true } }
+        TabBar("Settings", R.drawable.ic_settings)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            item {
+                Section("Display") {
+                    SwitchRow(R.drawable.ic_dark, "Dark mode", "For the whole app, also Terminal and the code editor", !Wl.light) { onLight(!it) }
+                    DesktopModeRow()
+                }
             }
-            item { SectionHeader("Apps") }
-            item { ActionRow("Install a package", "Choose a .wasm file", onInstall) }
-            items(apps, key = { it.name }) { app ->
-                AppRow(app, onUninstall = if (app.name in bundled) null else ({ uninstalling = app }))
+            if (Machine.supported(context)) item {
+                Section("Linux") {
+                    LocalNetworkRow()
+                    SpaceRows()
+                    BackupRows()
+                    ActionRow(R.drawable.ic_delete, "Reset Linux", "Delete every program and file in it and start fresh", more = true) { resetting = true }
+                }
             }
-            item { SectionHeader("Diagnostics") }
-            item { ActionRow("App log", "View, copy or share this app's log") { onPage(SettingsPage.LOG) } }
-            item { SectionHeader("About") }
-            item { ActionRow("wlinux", "Version $version") {} }
-            item { ActionRow("Licences", "Third-party notices") { onPage(SettingsPage.LICENCES) } }
+            item {
+                Section("Apps") {
+                    ActionRow(R.drawable.ic_add, "Install a package", "Choose a .wasm file", more = true, onClick = onInstall)
+                    apps.forEach { app -> AppRow(app, onUninstall = if (app.name in bundled) null else ({ uninstalling = app })) }
+                }
+            }
+            item {
+                Section("Diagnostics") {
+                    ActionRow(R.drawable.ic_file, "App log", "View, copy or share this app's log", more = true) { onPage(SettingsPage.LOG) }
+                }
+            }
+            item {
+                Section("About") {
+                    ActionRow(R.drawable.ic_info, "wlinux", "Version $version") {}
+                    ActionRow(R.drawable.ic_file, "Licences", "Third-party notices", more = true) { onPage(SettingsPage.LICENCES) }
+                }
+                Spacer(Modifier.height(24.dp))
+            }
         }
+        NavBar(SETTINGS, onGo)
     }
 
     if (resetting) {
@@ -160,7 +183,7 @@ private fun DesktopModeRow() {
     val scope = rememberCoroutineScope()
     var desktop by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { desktop = withContext(Dispatchers.IO) { Native.isDesktopMode() } }
-    SwitchRow("Desktop mode", "Floating windows and a taskbar. Apps keep running when you switch.", desktop) { on ->
+    SwitchRow(R.drawable.ic_desktop, "Desktop mode", "Floating windows and a taskbar. Apps keep running when you switch.", desktop) { on ->
         desktop = on
         scope.launch(Dispatchers.IO) { Native.setDesktopMode(on) }
     }
@@ -171,6 +194,7 @@ private fun LocalNetworkRow() {
     val context = LocalContext.current
     var allow by remember { mutableStateOf(Machine.localNetwork(context)) }
     SwitchRow(
+        R.drawable.ic_network,
         "Use the home network",
         "Let Linux reach devices on your Wi-Fi, such as your router or computer. The internet always works.",
         allow,
@@ -193,8 +217,8 @@ private fun SpaceRows() {
             }
         }
     }
-    ActionRow("Storage", "Linux uses ${size(used)} and can grow to 4 GB. This phone has ${size(context.filesDir.usableSpace)} free.") {}
-    ActionRow("Memory", "Linux can use up to ${Machine.memoryMib(context)} MB, only while it is open") {}
+    ActionRow(R.drawable.ic_storage, "Storage", "Linux uses ${size(used)} and can grow to 4 GB. This phone has ${size(context.filesDir.usableSpace)} free.") {}
+    ActionRow(R.drawable.ic_memory, "Memory", "Linux can use up to ${Machine.memoryMib(context)} MB, only while it is open") {}
 }
 
 private fun size(bytes: Long) = if (bytes < 1L shl 30) "${bytes shr 20} MB" else "%.1f GB".format(bytes / (1 shl 30).toDouble())
@@ -211,8 +235,8 @@ private fun BackupRows() {
     val restore = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) LinuxBackup.restore(context, uri)
     }
-    ActionRow("Back up", "Save your Linux and your files in one file") { asking = true }
-    ActionRow("Restore", "Bring them back from a backup, also on a new phone") { asking = false }
+    ActionRow(R.drawable.ic_upload, "Back up", "Save your Linux and your files in one file", more = true) { asking = true }
+    ActionRow(R.drawable.ic_import, "Restore", "Bring them back from a backup, also on a new phone", more = true) { asking = false }
 
     asking?.let { saving ->
         AlertDialog(
@@ -251,33 +275,48 @@ private fun BackupRows() {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(@DrawableRes icon: Int, title: String, subtitle: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(
-        Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.cardRow().toggleable(on, role = Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(Modifier.weight(1f)) {
-            Text(title)
+        RowIcon(icon)
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+            Text(title, fontWeight = FontWeight.Medium)
             Text(subtitle, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
         }
-        Switch(on, null)
+        Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Wl.switchOn, checkedThumbColor = Color.White))
+    }
+}
+
+/** [more]: it opens something, shown by an arrow. */
+@Composable
+private fun ActionRow(@DrawableRes icon: Int, title: String, subtitle: String, more: Boolean = false, onClick: () -> Unit) {
+    Row(
+        Modifier.cardRow().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RowIcon(icon)
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Medium)
+            Text(subtitle, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+        }
+        if (more) Icon(painterResource(R.drawable.ic_more_right), null, Modifier.padding(start = 8.dp).size(20.dp), tint = Wl.muted)
     }
 }
 
 @Composable
-private fun ActionRow(title: String, subtitle: String, onClick: () -> Unit) {
-    Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 12.dp)) {
-        Text(title)
-        Text(subtitle, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
-    }
-}
+private fun RowIcon(@DrawableRes icon: Int) =
+    Icon(painterResource(icon), null, Modifier.padding(end = 16.dp).size(26.dp), tint = Wl.icon)
 
 @Composable
 private fun AppRow(app: AppInfo, onUninstall: (() -> Unit)?) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+    val context = LocalContext.current
+    Row(Modifier.cardRow().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.padding(end = 16.dp)) { TileIcon(remember(app) { Tile(app.name, app.title, context.appIcon(app)) }, 28.dp) }
         Column(Modifier.weight(1f)) {
-            Text(app.title)
+            Text(app.title, fontWeight = FontWeight.Medium)
             Text(
                 listOf(app.name, app.version, app.kind).filter { it.isNotEmpty() }.joinToString(" · "),
                 color = Wl.muted,

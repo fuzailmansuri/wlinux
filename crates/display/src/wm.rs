@@ -7,9 +7,9 @@ use std::sync::Arc;
 
 use wlx_api::{Errno, GuestEvent, InputEvent, Mode, Pid, ShellEvent, TtyPort, WindowId, ev};
 
-use crate::draw::{Frame, Metrics, Rect, clampi, fit};
+use crate::draw::{DARK, Frame, Look, Metrics, Rect, clampi, fit};
 use crate::font;
-use crate::term::Terminal;
+use crate::term::{Terminal, text_area};
 
 const MAX_QUEUE: usize = 1024;
 const MAX_WINDOWS_PER_OWNER: usize = 64;
@@ -128,6 +128,7 @@ pub struct State {
     /// Steps by which terminal text is bigger than normal.
     zoom: i32,
     pub mode: Mode,
+    pub look: &'static Look,
     /// Bottom to top.
     pub wins: Vec<Win>,
     pub focus: Option<WindowId>,
@@ -157,6 +158,7 @@ impl State {
             dpi: 160,
             zoom: 0,
             mode: Mode::Phone,
+            look: &DARK,
             wins: Vec::new(),
             focus: None,
             next_id: 1,
@@ -448,6 +450,7 @@ impl State {
                     }
                 }
                 Kind::Term(t) => {
+                    let rect = text_area(rect, term_s);
                     let cols = clampi(rect.w / (font::W * term_s), 2, 1000) as u16;
                     let rows = clampi(rect.h / (font::H * term_s), 1, 1000) as u16;
                     if let Some(port) = t.resize(cols, rows) {
@@ -668,7 +671,8 @@ impl State {
             Some(Grab::Select { win }) => {
                 let s = self.term_scale();
                 if let Some(Win { kind: Kind::Term(t), client, .. }) = self.win(win) {
-                    t.extend(x - client.x, y - client.y, s);
+                    let area = text_area(*client, s);
+                    t.extend(x - area.x, y - area.y, s);
                     self.fx.dirty = true;
                 }
             }
@@ -753,7 +757,8 @@ impl State {
         let Hit::Client(id) = self.hit(x, y) else { return false };
         let s = self.term_scale();
         let Some(Win { kind: Kind::Term(t), client, .. }) = self.win(id) else { return false };
-        t.select(x - client.x, y - client.y, s);
+        let area = text_area(*client, s);
+        t.select(x - area.x, y - area.y, s);
         for g in self.grabs.values_mut().filter(|g| matches!(g, Grab::Scroll { win, .. } if *win == id)) {
             *g = Grab::Select { win: id };
         }

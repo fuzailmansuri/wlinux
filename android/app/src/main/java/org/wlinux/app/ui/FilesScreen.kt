@@ -362,14 +362,16 @@ fun FilesScreen(resumes: Int, onEdit: () -> Unit, onBack: () -> Unit) {
 
 @Composable
 private fun LinuxHomeRow(onOpen: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClickLabel = "Open folder", onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(painterResource(R.drawable.ic_terminal), null, tint = Wl.accent)
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
-            Text("Linux home")
-            Text("The files you make in Terminal", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+    Group(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.cardRow().clickable(onClickLabel = "Open folder", onClick = onOpen).padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TileIcon(builtinTiles.first(), 40.dp)
+            Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+                Text("Linux home")
+                Text("The files you make in Terminal", color = Wl.muted, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }

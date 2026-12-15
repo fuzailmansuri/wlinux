@@ -5,14 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Code</title>
 <style>
-  html, body { height: 100%; margin: 0; background: #15171c; }
+  html { --background: #0c0c12; --surface: #171a22; --pressed: #22252f; --text: #f2f3f7; }
+  html.light { --background: #f4f5f9; --surface: #fff; --pressed: #e8eaf1; --text: #12131a; }
+  html, body { height: 100%; margin: 0; background: var(--background); }
   body { display: flex; flex-direction: column; overflow: hidden; }
   #text { flex: 1; min-height: 0; }
-  #keys { display: flex; overflow-x: auto; background: #20232b; scrollbar-width: none; }
+  #keys { display: flex; overflow-x: auto; background: var(--surface); scrollbar-width: none; }
   #keys::-webkit-scrollbar { display: none; }
   #keys button {
     flex: 1 0 40px; height: 44px; border: 0; padding: 0 6px; background: none;
-    color: #e8eaf0; font: 16px monospace; -webkit-tap-highlight-color: #2a2e38;
+    color: var(--text); font: 16px monospace; -webkit-tap-highlight-color: var(--pressed);
   }
 </style>
 <div id="text"></div>

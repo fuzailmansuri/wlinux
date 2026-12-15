@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The "Look" palette from docs/ARCHITECTURE.md, shared with the compositor. -->
+<!-- The dark colours of ui/theme/Theme.kt, for what Android shows while the app starts. -->
 <resources>
-    <color name="background">#FF15171C</color>
-    <color name="surface">#FF20232B</color>
-    <color name="surface2">#FF2A2E38</color>
-    <color name="text">#FFE8EAF0</color>
-    <color name="muted">#FF9AA0AE</color>
-    <color name="accent">#FF4FB3A9</color>
-    <color name="danger">#FFE06C75</color>
+    <color name="background">#FF000000</color>
+    <color name="surface">#FF111111</color>
+    <color name="surface2">#FF242424</color>
+    <color name="text">#FFEDEDED</color>
+    <color name="muted">#FFA1A1A1</color>
+    <color name="accent">#FF52A8FF</color>
+    <color name="danger">#FFFF6166</color>
+    <!-- Behind the penguin in the app icon: the logo's own. -->
+    <color name="logo_background">#FF04021B</color>
 </resources>

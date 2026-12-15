@@ -37,6 +37,9 @@ object Native {
 
     external fun isDesktopMode(): Boolean
 
+    /** Light colours for the Terminal and what is around windows. */
+    external fun setLight(light: Boolean)
+
     /** action: 0 down, 1 move, 2 up; [pointer] is the MotionEvent pointer id; surface pixels. */
     external fun touch(action: Int, pointer: Int, x: Float, y: Float)
 

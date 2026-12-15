@@ -4,16 +4,13 @@ import android.Manifest
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -29,7 +26,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.runtime.WlinuxService
+import org.wlinux.app.ui.theme.Wl
 import org.wlinux.app.ui.theme.WlinuxTheme
+import org.wlinux.app.ui.theme.applyLook
 
 /** The launcher: home screen, app grid, task switcher, settings, files, Linux programs and sideloading. */
 class HomeActivity : ComponentActivity() {
@@ -49,7 +48,8 @@ class HomeActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        Wl.load(this)
+        applyLook()
         super.onCreate(savedInstanceState)
         pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, GET_APPS, CODE, FILES, SETTINGS)
         if (savedInstanceState == null) {
@@ -94,6 +94,12 @@ class HomeActivity : ComponentActivity() {
         toast(if (tile.id in now) "${tile.title} pinned" else "${tile.title} unpinned")
     }
 
+    private fun setLight(light: Boolean) {
+        Wl.choose(this, light)
+        applyLook()
+        Editor.restyle(this)
+    }
+
     @Composable
     private fun Root() {
         val status by WlinuxService.state.collectAsState()
@@ -115,6 +121,21 @@ class HomeActivity : ComponentActivity() {
             if (uri != null) sideload = uri
         }
         BackHandler(screen != Screen.HOME && sideload == null) { screen = Screen.HOME }
+        /** A built-in tile or the bottom bar's item [id], or else an app. */
+        val go: (String) -> Unit = { id ->
+            when (id) {
+                HOME -> screen = Screen.HOME
+                TERMINAL -> startActivity(DisplayActivity.terminal(this))
+                GET_APPS -> screen = Screen.GET_APPS
+                CODE -> {
+                    fromFiles = false
+                    screen = Screen.CODE
+                }
+                FILES -> screen = Screen.FILES
+                SETTINGS -> screen = Screen.SETTINGS
+                else -> startActivity(DisplayActivity.launch(this, id))
+            }
+        }
 
         val pending = sideload
         when {
@@ -125,7 +146,8 @@ class HomeActivity : ComponentActivity() {
             })
             screen == Screen.SETTINGS -> SettingsScreen(
                 apps,
-                onBack = { screen = Screen.HOME },
+                onGo = go,
+                onLight = ::setLight,
                 onInstall = { picker.launch(arrayOf("*/*")) },
                 onAppsChanged = { reloads++ },
             )
@@ -149,7 +171,7 @@ class HomeActivity : ComponentActivity() {
             )
             screen == Screen.GET_APPS -> GetAppsScreen(
                 resumes,
-                onBack = { screen = Screen.HOME },
+                onGo = go,
                 onTerminal = { startActivity(DisplayActivity.terminal(this)) },
             )
             else -> HomeScreen(
@@ -157,19 +179,9 @@ class HomeActivity : ComponentActivity() {
                 desktop,
                 status,
                 pinned,
-                onOpen = { tile ->
-                    when (tile.id) {
-                        TERMINAL -> startActivity(DisplayActivity.terminal(this))
-                        GET_APPS -> screen = Screen.GET_APPS
-                        CODE -> {
-                            fromFiles = false
-                            screen = Screen.CODE
-                        }
-                        FILES -> screen = Screen.FILES
-                        SETTINGS -> screen = Screen.SETTINGS
-                        else -> startActivity(DisplayActivity.launch(this, tile.id))
-                    }
-                },
+                onLight = ::setLight,
+                onGo = go,
+                onOpen = { go(it.id) },
                 onTogglePin = ::togglePin,
                 onWindow = { startActivity(DisplayActivity.focus(this, it.id)) },
             )

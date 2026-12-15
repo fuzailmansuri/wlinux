@@ -1,15 +1,18 @@
 package org.wlinux.app.runtime
 
 import android.content.Context
+import androidx.annotation.DrawableRes
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import org.wlinux.app.R
 import java.io.IOException
 import java.util.concurrent.Executors
 
 /** A program from Alpine Linux. [packages] are apk's names, the first being the program's
- *  own; [command] starts it. */
-data class LinuxApp(val title: String, val about: String, val packages: String, val command: String, val megabytes: Int) {
+ *  own; [command] starts it. [logo], if its project's logo may be shown: see
+ *  third-party-notices.txt. */
+data class LinuxApp(val title: String, val about: String, val packages: String, val command: String, val megabytes: Int, @param:DrawableRes val logo: Int = 0) {
     val name get() = packages.substringBefore(' ')
 }
 
@@ -20,30 +23,30 @@ object LinuxApps {
      *  line), Rust (out of memory). */
     val catalog = mapOf(
         "Programming" to listOf(
-            LinuxApp("Python", "Write and run Python programs", "python3", "python3", 43),
-            LinuxApp("Node.js", "Run JavaScript, with npm", "nodejs npm", "node", 70),
-            LinuxApp("C and C++", "Build programs with gcc and make", "build-base", "gcc", 240),
-            LinuxApp("Java", "Build and run Java programs. Slow on a phone", "openjdk21-jdk", "java", 300),
-            LinuxApp("PHP", "Run PHP programs", "php84", "php84", 8),
-            LinuxApp("Ruby", "Run Ruby programs", "ruby", "ruby", 25),
-            LinuxApp("SQLite", "A small database", "sqlite", "sqlite3", 2),
+            LinuxApp("Python", "Write and run Python programs", "python3", "python3", 43, R.drawable.logo_python),
+            LinuxApp("Node.js", "Run JavaScript, with npm", "nodejs npm", "node", 70, R.drawable.logo_nodejs),
+            LinuxApp("C and C++", "Build programs with gcc and make", "build-base", "gcc", 240, R.drawable.logo_cplusplus),
+            LinuxApp("Java", "Build and run Java programs. Slow on a phone", "openjdk21-jdk", "java", 300, R.drawable.logo_java),
+            LinuxApp("PHP", "Run PHP programs", "php84", "php84", 8, R.drawable.logo_php),
+            LinuxApp("Ruby", "Run Ruby programs", "ruby", "ruby", 25, R.drawable.logo_ruby),
+            LinuxApp("SQLite", "A small database", "sqlite", "sqlite3", 2, R.drawable.logo_sqlite),
         ),
         "Editors" to listOf(
-            LinuxApp("micro", "The easiest editor: Ctrl+S saves, Ctrl+Q closes", "micro", "micro", 13),
+            LinuxApp("micro", "The easiest editor: Ctrl+S saves, Ctrl+Q closes", "micro", "micro", 13, R.drawable.logo_micro),
             LinuxApp("nano", "A small and easy editor", "nano", "nano", 2),
             LinuxApp("Vim", "A powerful text editor. To leave it, type :q", "vim", "vim", 31),
-            LinuxApp("Neovim", "A modern Vim", "neovim", "nvim", 31),
+            LinuxApp("Neovim", "A modern Vim", "neovim", "nvim", 31, R.drawable.logo_neovim),
         ),
         "Tools" to listOf(
-            LinuxApp("Git", "Keep versions of your code, and get code from GitHub", "git", "git", 13),
-            LinuxApp("GitHub CLI", "Use GitHub from Terminal", "github-cli", "gh", 53),
+            LinuxApp("Git", "Keep versions of your code, and get code from GitHub", "git", "git", 13, R.drawable.logo_git),
+            LinuxApp("GitHub CLI", "Use GitHub from Terminal", "github-cli", "gh", 53, R.drawable.logo_github),
             LinuxApp("SSH", "Use other computers from here", "openssh-client-default", "ssh", 4),
-            LinuxApp("tmux", "Several terminals in one", "tmux", "tmux", 2),
+            LinuxApp("tmux", "Several terminals in one", "tmux", "tmux", 2, R.drawable.logo_tmux),
             LinuxApp("htop", "See what is running, and how much memory it uses", "htop", "htop", 1),
             LinuxApp("Midnight Commander", "Browse, copy and move files", "mc", "mc", 13),
-            LinuxApp("curl", "Download from the internet", "curl", "curl", 5),
+            LinuxApp("curl", "Download from the internet", "curl", "curl", 5, R.drawable.logo_curl),
             LinuxApp("Zip", "Pack files into a zip", "zip", "zip", 1),
-            LinuxApp("FFmpeg", "Convert videos, music and pictures", "ffmpeg", "ffmpeg", 104),
+            LinuxApp("FFmpeg", "Convert videos, music and pictures", "ffmpeg", "ffmpeg", 104, R.drawable.logo_ffmpeg),
             LinuxApp("Lynx", "Read web pages as text", "lynx", "lynx", 2),
             LinuxApp("fastfetch", "Show your Linux in one picture", "fastfetch", "fastfetch", 3),
         ),

@@ -229,6 +229,8 @@ pub trait Compositor: Send + Sync {
     fn set_surface(&self, width: u32, height: u32, dpi: u32);
     fn set_mode(&self, mode: Mode);
     fn mode(&self) -> Mode;
+    /// Light colours, or dark ones (as at first).
+    fn set_light(&self, light: bool);
     fn input(&self, ev: InputEvent);
     /// Draw the scene if anything changed since the last call (or `force`).
     /// Returns whether it drew.

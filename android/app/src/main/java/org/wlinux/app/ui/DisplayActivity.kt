@@ -3,18 +3,16 @@ package org.wlinux.app.ui
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
-import android.graphics.Color
 import android.os.Bundle
 import android.util.Log
 import android.view.KeyEvent
 import android.view.inputmethod.InputMethodManager
 import androidx.activity.ComponentActivity
-import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,6 +45,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -67,6 +66,7 @@ import org.wlinux.app.ui.theme.Wl
 import org.wlinux.app.ui.theme.WlinuxTheme
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
+import org.wlinux.app.ui.theme.applyLook
 
 /**
  * The Linux display: one SurfaceView the compositor draws into, plus keyboard, extra keys
@@ -87,7 +87,8 @@ class DisplayActivity : ComponentActivity() {
     @Volatile private var sawWindows = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge(SystemBarStyle.dark(Color.TRANSPARENT), SystemBarStyle.dark(Color.TRANSPARENT))
+        Wl.load(this)
+        applyLook()
         super.onCreate(savedInstanceState)
         surface = DisplaySurface(this, keys)
         setContent { WlinuxTheme { Screen() } }
@@ -101,6 +102,7 @@ class DisplayActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        applyLook() // it may have changed meanwhile
         // Android may restore this activity in a fresh process.
         WlinuxService.start(this)
         if (WlinuxService.state.value == WlinuxService.State.Ready) desktopMode = Native.isDesktopMode()
@@ -209,7 +211,7 @@ class DisplayActivity : ComponentActivity() {
                             // Desktop mode: above the compositor's 40dp taskbar and its clock.
                             Modifier.align(Alignment.BottomEnd)
                                 .padding(end = 8.dp, bottom = if (desktopMode) 48.dp else 8.dp).size(40.dp)
-                                .clip(CircleShape).background(Wl.surface.copy(alpha = 0.7f)),
+                                .clip(CircleShape).background(Wl.surface2.copy(alpha = 0.85f)),
                         ) {
                             Icon(painterResource(R.drawable.ic_keyboard), "Show keyboard", tint = Wl.muted)
                         }
@@ -223,7 +225,10 @@ class DisplayActivity : ComponentActivity() {
 
     @Composable
     private fun ExtraKeys(onHide: () -> Unit) {
-        Row(Modifier.fillMaxWidth().height(44.dp).background(Wl.surface)) {
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).background(Wl.background).padding(horizontal = 4.dp, vertical = 5.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp),
+        ) {
             ExtraKey("Esc", "Escape") { keys.tap(KeyEvent.KEYCODE_ESCAPE) }
             ExtraKey("Tab", "Tab") { keys.tap(KeyEvent.KEYCODE_TAB) }
             ExtraKey("Ctrl", "Control, applies to the next key", active = keys.ctrl) { keys.ctrl = !keys.ctrl }
@@ -249,13 +254,13 @@ class DisplayActivity : ComponentActivity() {
     @Composable
     private fun RowScope.ExtraKey(label: String, description: String, active: Boolean = false, onClick: () -> Unit) {
         Box(
-            Modifier.weight(1f).fillMaxHeight()
-                .background(if (active) Wl.surface2 else Wl.surface)
+            Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(10.dp))
+                .background(if (active) Wl.button else Wl.surface)
                 .clickable(onClick = onClick)
                 .semantics { contentDescription = if (active) "$description, on" else description },
             contentAlignment = Alignment.Center,
         ) {
-            Text(label, color = if (active) Wl.accent else Wl.text, fontSize = 14.sp, maxLines = 1)
+            Text(label, color = if (active) Color.White else Wl.text, fontSize = 13.sp, maxLines = 1)
         }
     }
 

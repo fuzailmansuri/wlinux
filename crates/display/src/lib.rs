@@ -407,6 +407,13 @@ impl Compositor for Display {
         lock(&self.state).mode
     }
 
+    fn set_light(&self, light: bool) {
+        self.update(|st| {
+            st.look = if light { &draw::LIGHT } else { &draw::DARK };
+            st.fx.dirty = true;
+        });
+    }
+
     fn input(&self, ev: InputEvent) {
         self.update(|st| st.input(ev));
     }

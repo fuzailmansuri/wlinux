@@ -13,24 +13,12 @@ use alacritty_terminal::term::{Config, Term, TermMode};
 use alacritty_terminal::vte::ansi::{Color, CursorShape, Processor, Rgb, Timeout};
 use wlx_api::{TtyPort, ev};
 
-use crate::draw::{ACCENT, BACKGROUND, Canvas, Rect, TEXT, rgb};
+use crate::draw::{Canvas, Look, Rect, rgb};
 use crate::{font, lock};
 
 const SCROLLBACK: usize = 2000;
-const FG: u32 = TEXT;
-const BG: u32 = BACKGROUND;
-/// Behind selected text.
-const SELECTED: u32 = rgb(0x35605C);
 /// What ends a word for [`Terminal::select`]: not ':', so that links are one word.
 const WORD_ENDS: &str = ",│`|\"' ()[]{}<>\t";
-
-/// Terminal colours 0-15 (our own calm set, matching the Look).
-const ANSI: [u32; 16] = [
-    rgb(0x3A3F4B), rgb(0xE06C75), rgb(0x8CC265), rgb(0xD8B26E),
-    rgb(0x5FA8E8), rgb(0xC27BD6), rgb(0x4FB3A9), rgb(0xC5CAD3),
-    rgb(0x6B7280), rgb(0xF08A92), rgb(0xA9D98A), rgb(0xEFCF8F),
-    rgb(0x8CC4F2), rgb(0xDA9EE8), rgb(0x7FD6CC), rgb(0xF4F5F8),
-];
 
 /// What a feed produced that the display must act on outside the terminal lock.
 pub struct Fed {
@@ -241,9 +229,10 @@ impl Terminal {
         lock(&self.inner).term.scroll_display(Scroll::Delta(lines));
     }
 
-    pub fn draw(&self, c: &mut Canvas, rect: Rect, s: i32, focused: bool) {
+    pub fn draw(&self, c: &mut Canvas, rect: Rect, s: i32, focused: bool, look: &Look) {
         let g = lock(&self.inner);
-        c.fill(rect, BG);
+        c.fill(rect, look.background);
+        let rect = text_area(rect, s);
         let (cw, ch) = (font::W * s, font::H * s);
         let content = g.term.renderable_content();
         let colors = content.colors;
@@ -256,12 +245,12 @@ impl Terminal {
             let x = rect.x + cell.point.column.0 as i32 * cw;
             let y = rect.y + (cell.point.line.0 + offset) * ch;
             let (fg, bg) = if selection.is_some_and(|s| s.contains(cell.point)) {
-                (FG, SELECTED)
+                (look.text, look.selected)
             } else {
-                cell_colors(cell.fg, cell.bg, cell.flags, colors)
+                cell_colors(cell.fg, cell.bg, cell.flags, colors, look)
             };
             let w = if cell.flags.contains(Flags::WIDE_CHAR) { 2 * cw } else { cw };
-            if bg != BG {
+            if bg != look.background {
                 c.fill(Rect::new(x, y, w, ch), bg);
             }
             if cell.c != ' ' && !cell.flags.contains(Flags::HIDDEN) {
@@ -284,21 +273,27 @@ impl Terminal {
         let y = rect.y + row * ch;
         let t = s + 1;
         match cur.shape {
-            CursorShape::Beam => c.fill(Rect::new(x, y, t, ch), ACCENT),
-            CursorShape::Underline => c.fill(Rect::new(x, y + ch - t, cw, t), ACCENT),
+            CursorShape::Beam => c.fill(Rect::new(x, y, t, ch), look.text),
+            CursorShape::Underline => c.fill(Rect::new(x, y + ch - t, cw, t), look.text),
             CursorShape::Block if focused => {
                 let cell = &g.term.grid()[cur.point];
-                c.fill(Rect::new(x, y, cw, ch), ACCENT);
+                c.fill(Rect::new(x, y, cw, ch), look.text);
                 if cell.c != ' ' {
-                    c.glyph(x, y, cell.c, s, BG, cell.flags.contains(Flags::BOLD));
+                    c.glyph(x, y, cell.c, s, look.background, cell.flags.contains(Flags::BOLD));
                 }
             }
-            _ => c.outline(Rect::new(x, y, cw, ch), s, ACCENT),
+            _ => c.outline(Rect::new(x, y, cw, ch), s, look.text),
         }
     }
 }
 
-/// The cell at a pixel of the content, or the nearest one if it is outside.
+/// A terminal's window without the small margin around its text.
+pub fn text_area(r: Rect, s: i32) -> Rect {
+    let pad = font::W / 2 * s;
+    Rect::new(r.x + pad, r.y + pad, r.w - 2 * pad, r.h - 2 * pad)
+}
+
+/// The cell at a pixel of the text area, or the nearest one if it is outside.
 fn cell_at(term: &Term<Listener>, x: i32, y: i32, s: i32) -> Point {
     let col = (x / (font::W * s)).clamp(0, term.columns() as i32 - 1);
     let row = (y / (font::H * s)).clamp(0, term.screen_lines() as i32 - 1);
@@ -309,16 +304,17 @@ fn from_rgb(c: Rgb) -> u32 {
     0xFF00_0000 | (c.b as u32) << 16 | (c.g as u32) << 8 | c.r as u32
 }
 
-fn dim(c: u32) -> u32 {
-    let ch = |shift: u32| ((c >> shift & 0xFF) * 2 / 3) << shift;
+/// A third of the way to the background.
+fn dim(c: u32, look: &Look) -> u32 {
+    let ch = |shift: u32| (((c >> shift & 0xFF) * 2 + (look.background >> shift & 0xFF)) / 3) << shift;
     0xFF00_0000 | ch(16) | ch(8) | ch(0)
 }
 
 /// xterm's 256-colour palette, with our own first 16.
-fn palette(i: usize) -> u32 {
+fn palette(i: usize, look: &Look) -> u32 {
     const LEVELS: [u32; 6] = [0, 0x5F, 0x87, 0xAF, 0xD7, 0xFF];
     match i {
-        0..16 => ANSI[i],
+        0..16 => look.ansi[i],
         16..232 => {
             let i = i - 16;
             rgb(LEVELS[i / 36] << 16 | LEVELS[i / 6 % 6] << 8 | LEVELS[i % 6])
@@ -330,7 +326,7 @@ fn palette(i: usize) -> u32 {
     }
 }
 
-fn resolve(c: Color, colors: &Colors) -> u32 {
+fn resolve(c: Color, colors: &Colors, look: &Look) -> u32 {
     let i = match c {
         Color::Spec(rgb) => return from_rgb(rgb),
         Color::Indexed(i) => i as usize,
@@ -340,16 +336,16 @@ fn resolve(c: Color, colors: &Colors) -> u32 {
         return from_rgb(rgb);
     }
     match i {
-        0..256 => palette(i),
-        256 | 267 => FG,
-        257 => BG,
-        258 => ACCENT,
-        259..267 => dim(ANSI[i - 259]),
-        _ => dim(FG),
+        0..256 => palette(i, look),
+        256 | 267 => look.text,
+        257 => look.background,
+        258 => look.text,
+        259..267 => dim(look.ansi[i - 259], look),
+        _ => dim(look.text, look),
     }
 }
 
-fn cell_colors(fg: Color, bg: Color, flags: Flags, colors: &Colors) -> (u32, u32) {
+fn cell_colors(fg: Color, bg: Color, flags: Flags, colors: &Colors, look: &Look) -> (u32, u32) {
     // Bold text in one of the first 8 colours is drawn in its bright variant.
     let fg = match fg {
         Color::Named(n) if flags.contains(Flags::BOLD) && (n as usize) < 8 => {
@@ -358,10 +354,10 @@ fn cell_colors(fg: Color, bg: Color, flags: Flags, colors: &Colors) -> (u32, u32
         Color::Indexed(i) if flags.contains(Flags::BOLD) && i < 8 => Color::Indexed(i + 8),
         c => c,
     };
-    let mut fg = resolve(fg, colors);
-    let mut bg = resolve(bg, colors);
+    let mut fg = resolve(fg, colors, look);
+    let mut bg = resolve(bg, colors, look);
     if flags.contains(Flags::DIM) {
-        fg = dim(fg);
+        fg = dim(fg, look);
     }
     if flags.contains(Flags::INVERSE) {
         std::mem::swap(&mut fg, &mut bg);

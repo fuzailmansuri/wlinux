@@ -182,6 +182,20 @@ pub extern "system" fn Java_org_wlinux_app_Native_setDesktopMode<'a>(
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_setLight<'a>(
+    mut env: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    light: jboolean,
+) {
+    call(&mut env, |_| {
+        if let Some(s) = sys() {
+            s.display.set_light(light);
+        }
+        Ok(())
+    })
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_org_wlinux_app_Native_isDesktopMode<'a>(
     mut env: EnvUnowned<'a>,
     _this: JObject<'a>,

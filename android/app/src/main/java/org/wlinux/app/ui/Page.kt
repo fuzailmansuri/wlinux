@@ -47,7 +47,7 @@ class Page(context: Context, name: String, host: Any, private val onGone: () -> 
                 return true
             }
         }
-        view.loadUrl("$ORIGIN$name.html")
+        view.loadUrl("$ORIGIN$name.html${if (Wl.light) "#light" else ""}")
     }
 
     fun run(script: String, then: () -> Unit = {}) = view.evaluateJavascript(script) { then() }
@@ -73,7 +73,7 @@ class Page(context: Context, name: String, host: Any, private val onGone: () -> 
 
     private inner class Client : WebViewClient() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
-            val path = request.url.toString().removePrefix(ORIGIN)
+            val path = request.url.toString().removePrefix(ORIGIN).substringBefore('#')
             val type = when (path.substringAfterLast('.')) {
                 "html" -> "text/html"
                 "js" -> "text/javascript"

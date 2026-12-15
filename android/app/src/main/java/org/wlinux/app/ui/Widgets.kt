@@ -8,26 +8,33 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -38,9 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -51,11 +61,13 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.wlinux.app.R
+import org.wlinux.app.runtime.Machine
 import org.wlinux.app.ui.theme.Wl
 import java.io.File
 
-/** Something the launcher shows: an installed app, or a built-in tile (id starting with '@'). */
-data class Tile(val id: String, val title: String, val icon: File? = null, @param:DrawableRes val builtin: Int = 0)
+/** Something the launcher shows: an installed app, or a built-in tile (id starting with '@').
+ *  [logo]: a program's own logo, in its colours. */
+data class Tile(val id: String, val title: String, val icon: File? = null, @param:DrawableRes val builtin: Int = 0, val color: Color = Color(0xFF55555C), @param:DrawableRes val logo: Int = 0)
 
 const val TERMINAL = "@terminal"
 const val GET_APPS = "@get"
@@ -64,7 +76,7 @@ const val FILES = "@files"
 const val SETTINGS = "@settings"
 
 val builtinTiles = listOf(
-    Tile(TERMINAL, "Terminal", builtin = R.drawable.ic_terminal),
+    Tile(TERMINAL, "Terminal", builtin = R.drawable.ic_terminal, color = Color(0xFF2B2B2F)),
     Tile(GET_APPS, "Get apps", builtin = R.drawable.ic_import),
     Tile(CODE, "Code", builtin = R.drawable.ic_code),
     Tile(FILES, "Files", builtin = R.drawable.ic_folder),
@@ -89,28 +101,61 @@ private val iconCache = LruCache<String, ImageBitmap>(128)
 private fun loadIcon(file: File): ImageBitmap? = iconCache[file.path]
     ?: decodeScaled(file, 192)?.asImageBitmap()?.also { iconCache.put(file.path, it) }
 
-/** An app icon from the rootfs, a built-in icon, or the title's first letter. Decorative:
- *  the caller labels it. */
+/** For the letters of programs: each has always the same one. */
+private val letterColors = listOf(0xFF3B82F6, 0xFF2E9E5B, 0xFFE8722A, 0xFFD9413B, 0xFF1799A8, 0xFFC98A12).map { Color(it) }
+
+fun letterTile(id: String, title: String) = Tile(id, title, color = letterColors[id.sumOf { it.code } % letterColors.size])
+
+/** Rows that belong together, in a card, with a line between them: each row is drawn on
+ *  [Wl.surface] ([cardRow]) and the gaps show the outline colour. */
+@Composable
+fun Group(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Wl.outline),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
+        content = content,
+    )
+}
+
+/** The background of a row in a [Group]. */
+fun Modifier.cardRow() = fillMaxWidth().background(Wl.surface)
+
+/** A title and its rows, in a card. */
+@Composable
+fun Section(title: String, rows: @Composable ColumnScope.() -> Unit) {
+    SectionHeader(title)
+    Group(Modifier.padding(horizontal = 12.dp), rows)
+}
+
+/** An app icon from the rootfs, a built-in icon, a logo (on white, as logos are made for
+ *  it), or the title's first letter, on a rounded square. Decorative: the caller labels it. */
 @Composable
 fun TileIcon(tile: Tile, size: Dp = 56.dp, highlighted: Boolean = false) {
     val bitmap by produceState<ImageBitmap?>(null, tile.icon) {
         value = tile.icon?.let { withContext(Dispatchers.IO) { loadIcon(it) } }
     }
+    val shape = RoundedCornerShape(size * 0.3f)
+    val letter = bitmap == null && tile.builtin == 0 && tile.logo == 0
     Box(
-        Modifier.size(size).clip(RoundedCornerShape(size / 4))
-            .background(if (highlighted) Wl.accent else Wl.surface2),
+        Modifier.size(size).clip(shape)
+            .background(if (letter) tile.color else if (tile.logo != 0) Color.White else Wl.surface2)
+            .then(
+                if (highlighted) Modifier.border(2.dp, Wl.accent, shape)
+                else if (tile.logo != 0) Modifier.border(1.dp, Wl.outline, shape)
+                else Modifier,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         val b = bitmap
-        val tint = if (highlighted) Wl.background else Wl.accent
         when {
-            b != null -> Image(b, null, Modifier.fillMaxSize())
-            tile.builtin != 0 -> Icon(painterResource(tile.builtin), null, Modifier.size(size / 2), tint = tint)
+            b != null -> Image(b, null, Modifier.size(size * 0.7f))
+            tile.builtin != 0 -> Icon(painterResource(tile.builtin), null, Modifier.size(size / 2), tint = Wl.icon)
+            tile.logo != 0 -> Image(painterResource(tile.logo), null, Modifier.size(size * 0.62f))
             else -> Text(
                 tile.title.take(1).uppercase(),
-                color = tint,
-                fontSize = (size.value * 0.45f).sp,
-                fontWeight = FontWeight.Medium,
+                color = Color.White,
+                fontSize = (size.value * 0.42f).sp,
+                fontWeight = FontWeight.SemiBold,
             )
         }
     }
@@ -155,6 +200,12 @@ fun AppGrid(tiles: List<Tile>, onOpen: (Tile) -> Unit, modifier: Modifier = Modi
             placeholder = { Text("Search apps") },
             leadingIcon = { Icon(painterResource(R.drawable.ic_search), null) },
             singleLine = true,
+            shape = RoundedCornerShape(16.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = Wl.surface,
+                unfocusedContainerColor = Wl.surface,
+                unfocusedBorderColor = Color.Transparent,
+            ),
         )
         if (shown.isEmpty()) {
             Text("No apps found", Modifier.padding(24.dp), color = Wl.muted)
@@ -178,6 +229,7 @@ fun TopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -
             title,
             Modifier.weight(1f).padding(start = 8.dp).semantics { heading() },
             style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -185,12 +237,61 @@ fun TopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -
     }
 }
 
+/** The top bar of a screen of the [NavBar]: its icon instead of a back button. */
 @Composable
-fun SectionHeader(text: String) {
+fun TabBar(title: String, @DrawableRes icon: Int, actions: @Composable RowScope.() -> Unit = {}) {
+    Row(Modifier.fillMaxWidth().height(64.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(painterResource(icon), null, Modifier.size(30.dp), tint = Wl.accent)
+        Text(
+            title,
+            Modifier.weight(1f).padding(start = 14.dp).semantics { heading() },
+            style = MaterialTheme.typography.titleLarge,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
+        actions()
+    }
+}
+
+const val HOME = "@home"
+
+/** Home, Terminal, Get apps and Settings, at the bottom of those screens. */
+@Composable
+fun NavBar(current: String, onGo: (String) -> Unit) {
+    val context = LocalContext.current
+    val items = listOf(
+        Triple(HOME, "Home", R.drawable.ic_home),
+        Triple(TERMINAL, "Terminal", R.drawable.ic_terminal),
+        Triple(GET_APPS, "Get apps", R.drawable.ic_import),
+        Triple(SETTINGS, "Settings", R.drawable.ic_settings),
+    ).filter { it.first != GET_APPS || Machine.supported(context) }
+    Column(Modifier.fillMaxWidth().background(Wl.background)) {
+        HorizontalDivider(color = Wl.outline)
+        Row(Modifier.fillMaxWidth().height(68.dp)) {
+            items.forEach { (id, label, icon) ->
+                val here = id == current
+                val color = if (here) Wl.accent else Wl.muted
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .selectable(here, role = Role.Tab) { if (!here) onGo(id) },
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(painterResource(icon), null, Modifier.size(24.dp), tint = color)
+                    Text(label, color = color, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 2.dp))
+                    Box(Modifier.padding(top = 4.dp).width(36.dp).height(3.dp).clip(CircleShape).background(if (here) Wl.accent else Color.Transparent))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(text: String) {
     Text(
         text,
-        Modifier.padding(start = 16.dp, top = 24.dp, bottom = 8.dp).semantics { heading() },
-        color = Wl.accent,
-        style = MaterialTheme.typography.labelLarge,
+        Modifier.padding(start = 20.dp, top = 24.dp, bottom = 10.dp).semantics { heading() },
+        style = MaterialTheme.typography.titleMedium,
+        fontWeight = FontWeight.SemiBold,
     )
 }

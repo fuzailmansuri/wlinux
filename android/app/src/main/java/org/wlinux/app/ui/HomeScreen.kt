@@ -1,7 +1,5 @@
 package org.wlinux.app.ui
 
-import android.content.Context
-import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -10,8 +8,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,10 +37,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +52,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -60,9 +60,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -79,7 +82,6 @@ import org.wlinux.app.R
 import org.wlinux.app.runtime.Machine
 import org.wlinux.app.runtime.WlinuxService
 import org.wlinux.app.ui.theme.Wl
-import java.util.Locale
 
 private enum class Panel { NONE, LAUNCHER, DRAWER, TASKS }
 
@@ -89,6 +91,8 @@ fun HomeScreen(
     desktop: Boolean,
     status: WlinuxService.State,
     pinned: Set<String>,
+    onLight: (Boolean) -> Unit,
+    onGo: (String) -> Unit,
     onOpen: (Tile) -> Unit,
     onTogglePin: (Tile) -> Unit,
     onWindow: (WindowInfo) -> Unit,
@@ -109,23 +113,42 @@ fun HomeScreen(
     val switchTo: (WindowInfo) -> Unit = { panel = Panel.NONE; onWindow(it) }
 
     Box(Modifier.fillMaxSize().background(Wl.background)) {
+        val wallpaper = if (Wl.light) R.drawable.wallpaper_light else R.drawable.wallpaper_dark
+        Image(painterResource(wallpaper), null, Modifier.fillMaxWidth(), contentScale = ContentScale.FillWidth)
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            IndicatorBar(desktop, onTasks = { panel = Panel.TASKS }, onSettings = { open(builtinTiles.last()) })
+            IndicatorBar(desktop, onLight, onTasks = { panel = Panel.TASKS }, onSettings = { open(builtinTiles.last()) })
             Column(
-                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
             ) {
-                Spacer(Modifier.height(32.dp))
-                Clock()
+                Text("wlinux", Modifier.padding(top = 96.dp), fontSize = 44.sp, fontWeight = FontWeight.Bold)
+                Text("Linux on your phone", fontSize = 18.sp, color = Wl.muted)
                 StatusLine(status)
-                Spacer(Modifier.height(32.dp))
-                PinnedTiles(pinnedTiles, open, onTogglePin)
+                Row(
+                    Modifier.padding(top = 20.dp).fillMaxWidth().height(56.dp).clip(CircleShape).background(Wl.button)
+                        .clickable(role = Role.Button) { open(builtinTiles.first()) },
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(painterResource(R.drawable.ic_terminal), null, tint = Color.White)
+                    Text("Open Terminal", Modifier.padding(start = 10.dp), color = Color.White, fontWeight = FontWeight.SemiBold)
+                }
+                Row(Modifier.padding(top = 28.dp, bottom = 12.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Quick actions",
+                        Modifier.weight(1f).semantics { heading() },
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        "See all →",
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { panel = Panel.DRAWER }.padding(6.dp),
+                        color = Wl.accent,
+                    )
+                }
+                PinnedTiles(pinnedTiles.filter { it.id != TERMINAL }, open, onTogglePin)
+                Spacer(Modifier.height(16.dp))
             }
-            FilledTonalButton({ panel = Panel.DRAWER }, Modifier.align(Alignment.CenterHorizontally).padding(16.dp)) {
-                Icon(painterResource(R.drawable.ic_apps), null, Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("All apps")
-            }
+            NavBar(HOME, onGo)
         }
         EdgeHandle(left = true, "Open the launcher bar") { panel = Panel.LAUNCHER }
         EdgeHandle(left = false, "Open the task switcher") { panel = Panel.TASKS }
@@ -162,59 +185,39 @@ fun HomeScreen(
 }
 
 @Composable
-private fun rememberNow(): Long {
-    val now by produceState(System.currentTimeMillis()) {
-        while (true) {
-            delay(60_000 - System.currentTimeMillis() % 60_000)
-            value = System.currentTimeMillis()
-        }
-    }
-    return now
-}
-
-private fun format(skeleton: String, time: Long): String =
-    DateFormat.format(DateFormat.getBestDateTimePattern(Locale.getDefault(), skeleton), time).toString()
-
-private fun timeSkeleton(context: Context) = if (DateFormat.is24HourFormat(context)) "Hm" else "hm"
-
-@Composable
-private fun IndicatorBar(desktop: Boolean, onTasks: () -> Unit, onSettings: () -> Unit) {
-    val context = LocalContext.current
-    val now = rememberNow()
-    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Text("wlinux", color = Wl.muted, style = MaterialTheme.typography.labelLarge)
+private fun IndicatorBar(desktop: Boolean, onLight: (Boolean) -> Unit, onTasks: () -> Unit, onSettings: () -> Unit) {
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(horizontal = 4.dp), Arrangement.End, Alignment.CenterVertically) {
         if (desktop) {
             Icon(
                 painterResource(R.drawable.ic_desktop),
                 "Desktop mode is on",
-                Modifier.padding(start = 8.dp).size(16.dp),
+                Modifier.padding(end = 8.dp).size(16.dp),
                 tint = Wl.accent,
             )
         }
-        Spacer(Modifier.weight(1f))
-        Text(format(timeSkeleton(context), now), Modifier.padding(end = 4.dp), style = MaterialTheme.typography.labelLarge)
+        IconButton({ onLight(!Wl.light) }) {
+            if (Wl.light) Icon(painterResource(R.drawable.ic_dark), "Dark mode")
+            else Icon(painterResource(R.drawable.ic_light), "Light mode")
+        }
         IconButton(onTasks) { Icon(painterResource(R.drawable.ic_tasks), "Running apps") }
         IconButton(onSettings) { Icon(painterResource(R.drawable.ic_settings), "Settings") }
     }
 }
 
 @Composable
-private fun Clock() {
-    val context = LocalContext.current
-    val now = rememberNow()
-    Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(format(timeSkeleton(context), now), fontSize = 72.sp, fontWeight = FontWeight.Light)
-        Text(format("EEEEMMMMd", now), color = Wl.muted, style = MaterialTheme.typography.titleMedium)
-    }
-}
-
-@Composable
 private fun StatusLine(status: WlinuxService.State) {
-    when (status) {
-        WlinuxService.State.Starting -> Text("Starting…", Modifier.padding(top = 16.dp), color = Wl.muted)
-        is WlinuxService.State.Failed ->
-            Text("Could not start: ${status.message}", Modifier.padding(top = 16.dp), color = Wl.danger)
-        WlinuxService.State.Ready -> {}
+    val (color, text) = when (status) {
+        WlinuxService.State.Starting -> Wl.muted to "Starting…"
+        is WlinuxService.State.Failed -> Wl.danger to "Could not start: ${status.message}"
+        WlinuxService.State.Ready -> Wl.ok to "Ready"
+    }
+    Row(
+        Modifier.padding(top = 24.dp).fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Wl.surface)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(12.dp).clip(CircleShape).background(color))
+        Text(text, Modifier.padding(start = 12.dp), color = color, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -225,14 +228,33 @@ private fun PinnedTiles(tiles: List<Tile>, onOpen: (Tile) -> Unit, onTogglePin: 
         return
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val columns = (maxWidth / 96.dp).toInt().coerceAtLeast(1)
-        Column {
+        val columns = (maxWidth / 80.dp).toInt().coerceIn(1, 8)
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             tiles.chunked(columns).forEach { row ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-                    row.forEach { TileButton(it, onOpen, Modifier.width(96.dp), onTogglePin) }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    row.forEach { QuickCard(it, onOpen, onTogglePin, Modifier.weight(1f)) }
+                    repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
                 }
             }
         }
+    }
+}
+
+/** A pinned app on a card: tap opens, long-press unpins. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun QuickCard(tile: Tile, onOpen: (Tile) -> Unit, onTogglePin: (Tile) -> Unit, modifier: Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(Wl.surface)
+            .combinedClickable(onLongClickLabel = "Pin or unpin", onLongClick = { onTogglePin(tile) }, onClick = { onOpen(tile) })
+            .padding(horizontal = 4.dp, vertical = 14.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+            if (tile.builtin != 0) Icon(painterResource(tile.builtin), null, Modifier.size(28.dp), tint = Wl.icon)
+            else TileIcon(tile, 32.dp)
+        }
+        Text(tile.title, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
     }
 }
 

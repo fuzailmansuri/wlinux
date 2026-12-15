@@ -41,11 +41,14 @@ const languages = {
   ini: [old(properties), 2], conf: [old(properties), 2], dockerfile: [old(dockerFile), 2], makefile: [null, 0],
 };
 
+const light = location.hash === "#light";
+document.documentElement.classList.toggle("light", light);
+
 const theme = EditorView.theme({
   "&": { height: "100%", fontSize: "14px" },
-  "&, .cm-gutters": { backgroundColor: "#15171c" },
+  "&, .cm-gutters": { backgroundColor: "var(--background)" },
   ".cm-scroller": { fontFamily: "monospace" },
-}, { dark: true });
+}, { dark: !light });
 
 /** The open files: id → the state of those that are not shown. */
 const files = new Map();
@@ -74,7 +77,7 @@ function state(name, text) {
       EditorState.lineSeparator.of(/(^|[^\r])\n/.test(text) || !text.includes("\n") ? "\n" : "\r\n"),
       language ? language() : [],
       theme, // before oneDark, whose colours it replaces
-      oneDark,
+      light ? [] : oneDark,
       EditorView.lineWrapping,
       EditorView.updateListener.of((update) => {
         if (!update.docChanged) return;

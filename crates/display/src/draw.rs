@@ -39,14 +39,56 @@ pub const fn rgb(hex: u32) -> u32 {
     0xFF00_0000 | (hex & 0xFF) << 16 | (hex & 0xFF00) | (hex >> 16) & 0xFF
 }
 
-// The "Look" palette (docs/ARCHITECTURE.md).
-pub const BACKGROUND: u32 = rgb(0x15171C);
-pub const SURFACE: u32 = rgb(0x20232B);
-pub const SURFACE2: u32 = rgb(0x2A2E38);
-pub const TEXT: u32 = rgb(0xE8EAF0);
-pub const MUTED: u32 = rgb(0x9AA0AE);
-pub const ACCENT: u32 = rgb(0x4FB3A9);
-pub const DANGER: u32 = rgb(0xE06C75);
+/// The colours (docs/ARCHITECTURE.md, "Look").
+#[derive(Debug)]
+pub struct Look {
+    pub background: u32,
+    pub surface: u32,
+    pub surface2: u32,
+    pub text: u32,
+    pub muted: u32,
+    pub accent: u32,
+    pub danger: u32,
+    /// Behind selected text.
+    pub selected: u32,
+    /// Terminal colours 0-15.
+    pub ansi: [u32; 16],
+}
+
+pub static DARK: Look = Look {
+    background: rgb(0x0C0C12),
+    surface: rgb(0x171A22),
+    surface2: rgb(0x22252F),
+    text: rgb(0xF2F3F7),
+    muted: rgb(0xA3ADC2),
+    accent: rgb(0x5AD4FC),
+    danger: rgb(0xFF6166),
+    selected: rgb(0x233A5C),
+    ansi: [
+        rgb(0x333333), rgb(0xFF6166), rgb(0x45D483), rgb(0xF5A524),
+        rgb(0x52A8FF), rgb(0xC472FB), rgb(0x0AC7B4), rgb(0xD4D4D4),
+        rgb(0x737373), rgb(0xFF8589), rgb(0x7EE2A8), rgb(0xFFC96B),
+        rgb(0x8EC5FF), rgb(0xD9A6FD), rgb(0x5FE0D0), rgb(0xFFFFFF),
+    ],
+};
+
+pub static LIGHT: Look = Look {
+    background: rgb(0xF4F5F9),
+    surface: rgb(0xFFFFFF),
+    surface2: rgb(0xE8EAF1),
+    text: rgb(0x12131A),
+    muted: rgb(0x5B6478),
+    accent: rgb(0x0369A1),
+    danger: rgb(0xC4161C),
+    selected: rgb(0xCDE1F8),
+    ansi: [
+        rgb(0x000000), rgb(0xDE333F), rgb(0x1F883D), rgb(0xA06C00),
+        rgb(0x0A72EC), rgb(0x8A5BE1), rgb(0x1A8189), rgb(0x6E7781),
+        rgb(0x57606A), rgb(0xA40E26), rgb(0x1A7F37), rgb(0x633C01),
+        rgb(0x218BFF), rgb(0xA475F9), rgb(0x3192AA), rgb(0x8C959F),
+    ],
+};
+
 pub const BLACK: u32 = rgb(0x000000);
 
 /// Sizes in surface pixels for a density (px = dp * dpi / 160).

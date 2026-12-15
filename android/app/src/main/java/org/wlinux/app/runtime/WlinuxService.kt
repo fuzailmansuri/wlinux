@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.ui.theme.Wl
 
 /**
  * Foreground service that keeps the process, and with it every Linux app,
@@ -111,6 +112,8 @@ class WlinuxService : Service() {
                 mutableState.value = try {
                     Rootfs.prepare(context)
                     Native.init(Rootfs.root(context).path, context.codeCacheDir.path)
+                    Wl.load(context)
+                    Native.setLight(Wl.light)
                     Log.i(TAG, "core ready")
                     State.Ready
                 } catch (t: Throwable) {

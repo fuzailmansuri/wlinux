@@ -12,7 +12,7 @@ use wlx_api::{
     TtyPort, WIN_FIXED_SIZE, WIN_RESIZABLE, WindowHost, WindowId, WindowInfo, ev,
 };
 
-use crate::draw::{Rect, SURFACE, rgb};
+use crate::draw::{DARK, Rect, rgb};
 use crate::term;
 use crate::{Display, lock};
 
@@ -351,7 +351,7 @@ fn stale_resizable_frame_is_drawn_at_top_left() {
     let (_, px) = render(&d, 200, 200, true);
     let red = rgb(0xFF0000);
     assert_eq!((px[24 * 200], px[24 * 200 + 9], px[33 * 200]), (red, red, red));
-    assert_eq!((px[24 * 200 + 10], px[34 * 200]), (SURFACE, SURFACE));
+    assert_eq!((px[24 * 200 + 10], px[34 * 200]), (DARK.surface, DARK.surface));
 }
 
 #[test]
@@ -406,11 +406,11 @@ fn terminal_io() {
     let d = display();
     d.set_surface(480, 320, 160);
     let (id, sink) = d.create_terminal("Terminal");
-    // 480 x 296 px of 8 x 16 cells.
-    assert_eq!(d.terminal_size(id), Some((60, 18)));
+    // 480 x 296 px of 8 x 16 cells, with a margin of 4 px.
+    assert_eq!(d.terminal_size(id), Some((59, 18)));
     let port = Arc::new(FakePort::default());
     d.attach_tty(id, port.clone());
-    port.wait(|l| l.resizes == [(60, 18)]);
+    port.wait(|l| l.resizes == [(59, 18)]);
 
     d.input(InputEvent::Key { key: term::KEY_UP, down: true, mods: 0 });
     d.input(InputEvent::Key { key: term::KEY_UP, down: false, mods: 0 });
@@ -427,8 +427,8 @@ fn terminal_io() {
     assert_eq!(d.windows()[0].title, "vi notes");
 
     d.set_surface(320, 320, 160);
-    port.wait(|l| l.resizes.last() == Some(&(40, 18)));
-    assert_eq!(d.terminal_size(id), Some((40, 18)));
+    port.wait(|l| l.resizes.last() == Some(&(39, 18)));
+    assert_eq!(d.terminal_size(id), Some((39, 18)));
 
     // Closing hangs up the tty and the window goes at once.
     d.close(id);
@@ -536,10 +536,10 @@ fn text_size_and_pinching() {
     sink.output(&b"line\r\n".repeat(40));
     while d.wait_shell_event(Duration::ZERO).is_some() {}
     assert_eq!(d.zoom_text(1), 1);
-    assert_eq!(d.terminal_size(id), Some((30, 9)));
+    assert_eq!(d.terminal_size(id), Some((29, 8)));
     // Already the smallest; and a limit to the biggest.
     assert_eq!(d.zoom_text(-1), 0);
-    assert_eq!(d.terminal_size(id), Some((60, 18)));
+    assert_eq!(d.terminal_size(id), Some((59, 18)));
     assert_eq!(d.zoom_text(i32::MAX), 7);
     assert_eq!(d.zoom_text(0), 0);
 
@@ -736,6 +736,8 @@ fn golden_terminal() {
     sink.output("\u{250c}\u{2500}\u{2500}\u{2510} box \u{2588}\u{2592} caf\u{e9}\r\n\u{2514}\u{2500}\u{2500}\u{2518}\r\n".as_bytes());
     sink.output(b"$ ls");
     golden("terminal", &d);
+    d.set_light(true);
+    golden("terminal_light", &d);
 }
 
 #[test]

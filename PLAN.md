@@ -314,6 +314,16 @@ Steps:
    - The shared folder is also in Android's own Files app and file picker since 2026-12-15, as
      "wlinux", with Linux closed too. Checked on the emulator: copying in, opening, renaming,
      deleting, new folders. Not checked: Xiaomi's own file manager, which may not show it.
+   - Logo (the user's, 2026-12-15): `docs/logo.png`. It is the app's icon and nowhere else in the
+     app (the user's choice).
+   - Logos in Get apps (the user's request, 2026-12-15): 14 programs show their own logo. Vim,
+     htop and nano do not, as their logos are GPL; SSH, Midnight Commander, Zip, Lynx and
+     fastfetch have none we can use. They keep a letter. Java shows OpenJDK's Duke: Oracle's
+     coffee cup needs Oracle's written licence (the user chose Duke, 2026-12-15).
+   - New look (the user's choice, 2026-12-15): the colours and layout of a picture the user
+     chose, navy and blue, with a light version and a switch; see `docs/ARCHITECTURE.md`, "Look".
+     Only the look changed: nothing was added that the app could not do before. Paint is left out of the APK; its
+     source stays, for the web version's tests.
    - `remote` (2026-12-15): logs a laptop in to the phone's Linux over Cloudflare's free tunnel,
      with tmux to share one screen. No account. The address and password are new each time.
      Checked in the app on the emulator: logging in through Cloudflare, a wrong password, root,

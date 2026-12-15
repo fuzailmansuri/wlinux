@@ -163,18 +163,32 @@ Implementation notes:
 
 ## Look (shared by the compositor and the Android UI)
 
-Dark, flat, calm; Lomiri-inspired *behaviour* (edge gestures, launcher
-bar, indicator bar) with our own identity: no third-party logos or brand colours.
+Navy and blue-grey, or light grey and white, after a picture the user chose (2026-12-15): the
+user chooses on the home screen or in Settings, and at first it is as the phone is. Rows in
+cards with lines between them, icons in soft blue, a bar at the bottom of Home, Get apps and
+Settings, and a wallpaper of our own (mountains) behind the top of Home. Lomiri-inspired
+*behaviour* (edge gestures, launcher bar). Ours (`docs/logo.png`) is only the app's icon. Get
+apps shows programs' own logos on white tiles (`res/drawable-nodpi/logo_*.webp`, from Devicon
+and Simple Icons, the user's request, 2026-12-15), only where the logo is not GPL (as our code),
+credited in `third-party-notices.txt`; the others keep a letter. Nothing moves by itself.
 
-| Token | Hex | Use |
-| --- | --- | --- |
-| background | `#15171C` | desktop / home background |
-| surface | `#20232B` | windows, panels, taskbar |
-| surface2 | `#2A2E38` | title bars, hovered items |
-| text | `#E8EAF0` | primary text |
-| muted | `#9AA0AE` | secondary text, inactive titles |
-| accent | `#4FB3A9` | focus, active window, toggles |
-| danger | `#E06C75` | close buttons, destructive actions |
+| Token | Dark | Light | Use |
+| --- | --- | --- | --- |
+| background | `#0C0C12` | `#F4F5F9` | screens, Terminal, desktop |
+| surface | `#171A22` | `#FFFFFF` | windows, cards, panels, taskbar |
+| surface2 | `#22252F` | `#E8EAF1` | title bars, buttons |
+| outline (Android UI) | `#23262F` | `#E2E5EC` | lines between rows |
+| text | `#F2F3F7` | `#12131A` | primary text, Terminal's cursor |
+| muted | `#A3ADC2` | `#5B6478` | secondary text, inactive titles |
+| accent | `#5AD4FC` | `#0369A1` | links, focus, active window, the bottom bar's choice |
+| danger | `#FF6166` | `#C4161C` | close buttons, destructive actions |
+| button (Android UI) | `#4152CC` | `#4152CC` | a screen's main button, with white text |
+| icon (Android UI) | `#8EA2F0` | `#4F63D6` | icons in cards and rows |
+| ok (Android UI) | `#22D53C` | `#15803D` | "Ready", installed |
+| switchOn (Android UI) | `#368AEA` | `#2F7FE0` | switches that are on |
+
+They are in `ui/theme/Theme.kt` (`Wl`), `crates/display/src/draw.rs` (`Look`, with Terminal's 16
+colours) and `android/pages/editor.html`.
 
 ## JNI surface (B5 implements in crates/jni; B4 calls from Kotlin)
 

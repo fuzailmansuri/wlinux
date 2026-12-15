@@ -189,6 +189,11 @@ object Editor {
         page = Page(context, "editor", Host(), onGone = { load(context) })
     }
 
+    /** For the other colours. */
+    fun restyle(context: Context) {
+        if (page != null) flush { load(context.applicationContext) }
+    }
+
     private class Host {
         @JavascriptInterface
         fun ready() {

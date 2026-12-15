@@ -127,8 +127,8 @@ abstract class UserlandRootfs : DefaultTask() {
     @get:OutputDirectory abstract val outputDir: DirectoryProperty
     @get:Inject abstract val exec: ExecOperations
 
-    /** Not in the APK for now: Linux has the real one (apk add openssh). */
-    private val leftOut = listOf("ssh")
+    /** Not in the APK: Linux has the real ssh (apk add openssh), and paint was of no use. */
+    private val leftOut = listOf("ssh", "paint")
 
     init {
         outputs.upToDateWhen { false }

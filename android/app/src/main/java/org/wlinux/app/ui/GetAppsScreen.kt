@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -27,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.wlinux.app.R
 import org.wlinux.app.runtime.LinuxApp
@@ -36,17 +36,17 @@ import org.wlinux.app.ui.theme.Wl
 /** Programs to install in Linux. [resumes] changes when the user comes back, maybe from
  *  installing something in Terminal. */
 @Composable
-fun GetAppsScreen(resumes: Int, onBack: () -> Unit, onTerminal: () -> Unit) {
+fun GetAppsScreen(resumes: Int, onGo: (String) -> Unit, onTerminal: () -> Unit) {
     val context = LocalContext.current.applicationContext
     val state by LinuxApps.state.collectAsState()
     LaunchedEffect(resumes) { if (LinuxApps.state.value.working == null) LinuxApps.load(context) }
     val free = state.installed != null && state.working == null
 
     Column(Modifier.fillMaxSize().background(Wl.background).windowInsetsPadding(WindowInsets.safeDrawing)) {
-        TopBar("Get apps", onBack) {
+        TabBar("Get apps", R.drawable.ic_import) {
             IconButton(onTerminal) { Icon(painterResource(R.drawable.ic_terminal), "Open Terminal") }
         }
-        LazyColumn(Modifier.fillMaxSize()) {
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
             item {
                 val problem = state.problem.takeIf { state.problemApp == null }
                 Text(
@@ -61,15 +61,18 @@ fun GetAppsScreen(resumes: Int, onBack: () -> Unit, onTerminal: () -> Unit) {
                 )
             }
             LinuxApps.catalog.forEach { (purpose, apps) ->
-                item { SectionHeader(purpose) }
-                items(apps, key = { it.name }) { app ->
-                    val installed = app.name in state.installed.orEmpty()
-                    val progress = state.progress.takeIf { state.working == app }
-                    AppRow(app, installed, progress, state.problem.takeIf { state.problemApp == app }) {
-                        if (installed) {
-                            TextButton({ LinuxApps.remove(context, app) }, enabled = free) { Text("Remove") }
-                        } else {
-                            FilledTonalButton({ LinuxApps.install(context, app) }, enabled = free) { Text("Install") }
+                item {
+                    Section(purpose) {
+                        apps.forEach { app ->
+                            val installed = app.name in state.installed.orEmpty()
+                            val progress = state.progress.takeIf { state.working == app }
+                            AppRow(app, installed, progress, state.problem.takeIf { state.problemApp == app }) {
+                                if (installed) {
+                                    TextButton({ LinuxApps.remove(context, app) }, enabled = free) { Text("Remove", color = Wl.muted) }
+                                } else {
+                                    FilledTonalButton({ LinuxApps.install(context, app) }, enabled = free) { Text("Install") }
+                                }
+                            }
                         }
                     }
                 }
@@ -83,6 +86,7 @@ fun GetAppsScreen(resumes: Int, onBack: () -> Unit, onTerminal: () -> Unit) {
                 )
             }
         }
+        NavBar(GET_APPS, onGo)
     }
 }
 
@@ -90,14 +94,14 @@ fun GetAppsScreen(resumes: Int, onBack: () -> Unit, onTerminal: () -> Unit) {
  *  that did not work. */
 @Composable
 private fun AppRow(app: LinuxApp, installed: Boolean, progress: String?, problem: String?, button: @Composable () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        TileIcon(Tile(app.name, app.title), 44.dp)
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(app.title)
+    Row(Modifier.cardRow().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        TileIcon(letterTile(app.name, app.title).copy(logo = app.logo), 44.dp)
+        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+            Text(app.title, fontWeight = FontWeight.SemiBold)
             Text(app.about, color = Wl.muted, style = MaterialTheme.typography.bodySmall)
             Text(
-                progress ?: problem ?: if (installed) "In Terminal, type: ${app.command}" else "About ${app.megabytes} MB",
-                color = if (progress != null) Wl.accent else if (problem != null) Wl.danger else if (installed) Wl.accent else Wl.muted,
+                progress ?: problem ?: if (installed) "✓ Installed · In Terminal, type: ${app.command}" else "About ${app.megabytes} MB",
+                color = if (progress != null) Wl.accent else if (problem != null) Wl.danger else if (installed) Wl.ok else Wl.muted,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
