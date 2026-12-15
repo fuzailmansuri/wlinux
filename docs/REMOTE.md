@@ -27,6 +27,33 @@ To copy a file from the laptop to the shared folder, with the address that `remo
 
     scp -o ProxyCommand="cloudflared access ssh --hostname %h" photo.jpg user@ADDRESS:Files/
 
+## See the phone's files on the laptop
+
+The laptop can show the phone's Linux as one of its folders. What you save on the phone, in
+Terminal or in Code, is there on the laptop at once. Nothing is copied: the files stay on the
+phone. This needs a Linux laptop; it was tried with Ubuntu. Mac and Windows: not tried.
+
+Once, on the laptop:
+
+    sudo apt install sshfs
+    mkdir -p ~/phone
+
+Each time:
+
+1. On the phone, type `remote` and wait a minute.
+2. On the laptop, with the `user@ADDRESS` part of the command that `remote` shows:
+
+       sshfs -o ProxyCommand="cloudflared access ssh --hostname %h" -o dir_cache=no user@ADDRESS: ~/phone
+
+   Answer `yes` if the fingerprint is the one on the phone, then type the password.
+3. `~/phone` is now Linux's home folder on the phone, and `~/phone/Files` is the Files app's
+   folder. Open them with any program, for example `code ~/phone`.
+4. When you are done: `fusermount -u ~/phone` on the laptop, then `remote stop` on the phone.
+
+`dir_cache=no` makes the laptop ask the phone every time, so a change shows at once.
+"Connection reset by peer" means Cloudflare does not know the address yet: wait a minute and
+try again.
+
 ## Phone to laptop
 
 Here the laptop (Linux or a Mac) has the tunnel. It needs an SSH server; on Ubuntu or Debian:

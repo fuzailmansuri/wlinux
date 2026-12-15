@@ -298,8 +298,9 @@ Steps:
      export, share, rename and delete. Linux starts if it is closed. Checked on the emulator,
      with odd names and a 120 MB file.
    - First real phone 2026-12-14: Redmi Note 8 (Android 11, 4 GB). Linux starts, typing and
-     Ctrl+C work. Xiaomi's own keyboard came up instead of the user's; changed, not yet
-     checked there.
+     Ctrl+C work. The phone's secure keyboard (Mint Secure Keyboard) comes up in Terminal, and
+     letters appear as typed. Changed to the ordinary keyboard, then back (user's choice,
+     2026-12-15): the ordinary Mint Keyboard showed each word only after space.
    - No browser (user's choice, 2026-12-15). Chromium was built in with wland, as unkernel
      does it, and worked on the emulator, then taken out: an 800 MB download, 1 GB of memory,
      48-102 s to open there, and phones have a faster one. If graphical programs come back:
@@ -330,6 +331,9 @@ Steps:
      and `remote stop` with somebody logged in. The laptop needs `cloudflared`, which Alpine has
      only in edge/testing. No Cloudflare account is in the app or needed. `docs/REMOTE.md` is
      the guide, also for going from the phone to a laptop.
+     Checked on the real phone 2026-12-15 with an Ubuntu 22.04 laptop: `sshfs` shows the
+     phone's Linux as a folder on the laptop, and a file made on the phone showed there. The
+     first try said "Connection reset by peer": the address was not known yet.
    - Claude Code runs in Linux (tried on the laptop with 512 MB, 2026-12-15): `apk add nodejs npm
      git`, then `npm install -g @anthropic-ai/claude-code`, 2 minutes and 312 MB; its first
      screen after 4 s. Not tried: logging in, long sessions, a phone. Not in "Get apps" yet.
