@@ -1,6 +1,4 @@
-<p align="center"><img src="docs/logo.png" width="160" alt="wlinux logo: a penguin in a box"></p>
-
-# wlinux
+<h1 align="center"><img src="docs/header.png" width="516" alt="wlinux: a penguin in a box, and the name in pixel letters"></h1>
 
 Linux on your Android phone. Open the app, tap **Terminal**, and you have Alpine Linux:
 install programs with `sudo apk add NAME`. It runs in a sandbox, so it cannot touch the rest
