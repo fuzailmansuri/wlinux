@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>wlinux · Linux on your phone</title>
+  <meta name="description" content="Alpine Linux on your Android phone, in a sandbox. A terminal, a code editor and 22 programs a tap away. No root, no account.">
+  <meta name="theme-color" content="#160960">
+  <link rel="icon" href="img/favicon.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <link rel="preload" href="fonts/lexend.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- A pixel sparkle, used in the hero -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="sparkle" viewBox="0 0 7 7"><path fill="currentColor" d="M3 0h1v2h1v1h2v1H5v1H4v2H3V5H2V4H0V3h2V2h1z"/></symbol>
+  </svg>
+
+  <div class="hero-band">
+    <header class="wrap top">
+      <a class="brand" href="./"><img class="pixel" src="img/mark.png" width="33" height="30" alt="">wlinux</a>
+      <nav>
+        <a href="docs.html">Docs</a>
+        <a href="https://github.com/shreya-d2604/wlinux">GitHub</a>
+      </nav>
+    </header>
+
+    <section class="wrap hero">
+      <svg class="sparkle a" aria-hidden="true"><use href="#sparkle"/></svg>
+      <svg class="sparkle b" aria-hidden="true"><use href="#sparkle"/></svg>
+      <svg class="sparkle c" aria-hidden="true"><use href="#sparkle"/></svg>
+      <svg class="sparkle d" aria-hidden="true"><use href="#sparkle"/></svg>
+
+      <img class="mark pixel" src="img/mark.png" width="288" height="264" alt="">
+      <div><span class="pill">Alpine Linux 3.24 · runs on wasmtime</span></div>
+      <h1>Linux on your <span class="glow-text">phone.</span></h1>
+      <p class="sub">A real Linux terminal in an Android app, kept in a sandbox. 22 programs a tap away. No root, no account.</p>
+      <div class="actions">
+        <a class="button" href="https://github.com/shreya-d2604/wlinux/releases/latest/download/wlinux.apk">
+          <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v5H3zM1 2h1v1H1zM5 2h1v1H5zM2 3h1v1H2zM4 3h1v1H4zM0 6h7v1H0z"/></svg>
+          Download APK
+        </a>
+        <a class="button ghost" href="docs.html">Read the docs</a>
+      </div>
+      <p class="meta">Version 0.1.0 · 29 MB · Android 7 or newer, on a 64-bit phone</p>
+    </section>
+  </div>
+
+  <section class="band ink">
+    <div class="wrap">
+      <p class="eyebrow">What is <span class="glow-text">wlinux?</span></p>
+      <h2>A whole Linux, in one app</h2>
+      <p class="intro">wlinux runs Alpine Linux right on your phone, with no server. Type in Terminal, install programs with a tap, write code and run it, and share files with your other apps.</p>
+      <ul class="shots">
+        <li><figure><img src="img/home.webp" width="1080" height="2400" loading="lazy" alt="wlinux's home screen: Linux is ready, with Open Terminal and quick actions for Get apps, Code, Files and Settings"><figcaption>Home</figcaption></figure></li>
+        <li><figure><img src="img/terminal.webp" width="1080" height="2400" loading="lazy" alt="Terminal with a second terminal in a tab: the welcome text, then python3 dice.py rolls five dice"><figcaption>Terminal, with two tabs</figcaption></figure></li>
+        <li><figure><img src="img/apps.webp" width="1080" height="2400" loading="lazy" alt="Get apps: Python, Node.js and Ruby installed; C and C++, Java and PHP ready to install"><figcaption>Get apps</figcaption></figure></li>
+        <li><figure><img src="img/code.webp" width="1080" height="2400" loading="lazy" alt="Code, the editor: dice.py with its Python in colour"><figcaption>Code</figcaption></figure></li>
+      </ul>
+    </div>
+  </section>
+
+  <section class="band deep">
+    <div class="wrap">
+      <p class="eyebrow">Why <span class="glow-text">wlinux?</span></p>
+      <h2>Terminal. Programs.<br>Code. Files.</h2>
+      <div class="cards">
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M1 1h1v1H1zM2 2h1v1H2zM3 3h1v1H3zM2 4h1v1H2zM1 5h1v1H1zM4 6h4v1H4z"/></svg>
+          <h3>A real terminal</h3>
+          <p>Alpine Linux 3.24 with its package manager. Tap + for more terminals, in tabs. Esc, Ctrl, Tab and arrows sit above the keyboard.</p>
+        </div>
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M3 0h2v3H3zM1 3h6v1H1zM2 4h4v1H2zM3 5h2v1H3zM0 7h8v1H0z"/></svg>
+          <h3>Programs with a tap</h3>
+          <p>Python, Node.js, Git, Vim and 18 more in Get apps. Anything else from Alpine with <code>sudo apk add</code>.</p>
+        </div>
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 9 7" aria-hidden="true"><path fill="currentColor" d="M2 1h1v1H2zM1 2h1v1H1zM0 3h1v1H0zM1 4h1v1H1zM2 5h1v1H2zM6 1h1v1H6zM7 2h1v1H7zM8 3h1v1H8zM7 4h1v1H7zM6 5h1v1H6z"/></svg>
+          <h3>Code on your phone</h3>
+          <p>An editor with colours for common languages. One tap runs your file in Terminal, and installs what it needs first.</p>
+        </div>
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" d="M0 1h3v1h5v5H0z"/></svg>
+          <h3>Your files, shared</h3>
+          <p>The Files folder is <code>~/Files</code> in Linux, and “wlinux” in Android's file picker.</p>
+        </div>
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 1h6v4H1zM2 2v2h4V2zM0 6h8v1H0z"/></svg>
+          <h3>From your laptop</h3>
+          <p>Type <code>remote</code>, and use your phone's Linux and its files from a laptop, from anywhere.</p>
+        </div>
+        <div class="card">
+          <svg class="glyph" viewBox="0 0 8 8" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M1 0h4v1h1v1h1v6H1zM3 3h2v1H3zM2 4h4v1H2zM3 5h2v1H3z"/></svg>
+          <h3>Back up</h3>
+          <p>Save your Linux and your files in one file. Bring them back later, also on a new phone.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band surface">
+    <div class="wrap">
+      <p class="eyebrow">Is it <span class="glow-text">safe?</span></p>
+      <h2>Three walls around Linux</h2>
+      <div class="safe">
+        <div class="wall w1" aria-hidden="true"><span>Your phone</span>
+          <div class="wall w2"><span>3 · wlinux: only the Files folder and the internet</span>
+            <div class="wall w3"><span>2 · An isolated process: no permissions</span>
+              <div class="wall w4"><span>1 · WebAssembly on wasmtime: its own memory</span>
+                <div class="core"><img class="pixel" src="img/mark.png" width="288" height="264" alt="">Alpine Linux</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div>
+          <ol>
+            <li><strong>WebAssembly.</strong> The Linux kernel is a WebAssembly program, run by wasmtime. It can only use its own memory, and reaches the app through a few fixed connections, which the app checks.</li>
+            <li><strong>An isolated process.</strong> Linux runs in a separate process that Android gives no permissions, no files and no network of its own.</li>
+            <li><strong>wlinux decides what Linux gets:</strong> its own disk, the Files folder, and the internet. Devices on your Wi-Fi stay blocked unless you allow them.</li>
+          </ol>
+          <p class="after">So Linux can't see your photos, contacts, messages or other apps.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="band ink last">
+    <div class="wrap">
+      <div class="cta">
+        <h2>Try it on your phone</h2>
+        <p>Free and open source. Download the APK, install it, and tap Open Terminal.</p>
+        <div class="actions">
+          <a class="button light" href="https://github.com/shreya-d2604/wlinux/releases/latest/download/wlinux.apk">
+            <svg viewBox="0 0 7 7" aria-hidden="true"><path fill="currentColor" d="M3 0h1v5H3zM1 2h1v1H1zM5 2h1v1H5zM2 3h1v1H2zM4 3h1v1H4zM0 6h7v1H0z"/></svg>
+            Download APK
+          </a>
+          <a class="button ghost" href="docs.html#install">How to install</a>
+        </div>
+        <p class="meta">Version 0.1.0 · 29 MB · Android 7 or newer, on a 64-bit phone</p>
+      </div>
+    </div>
+  </section>
+
+  <footer class="wrap footer">
+    <a class="brand" href="./"><img class="pixel" src="img/header.png" width="71" height="22" alt="wlinux"></a>
+    <span>MIT licence · Built on <a href="https://github.com/pithings/unkernel">unkernel</a>, <a href="https://alpinelinux.org">Alpine Linux</a> and <a href="https://wasmtime.dev">wasmtime</a></span>
+    <span class="links"><a href="docs.html">Docs</a><a href="https://github.com/shreya-d2604/wlinux">GitHub</a></span>
+  </footer>
+</body>
+</html>

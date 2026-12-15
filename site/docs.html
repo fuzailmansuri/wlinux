@@ -1,0 +1,222 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Docs · wlinux</title>
+  <meta name="description" content="How to install and use wlinux: the terminal, Get apps, the code editor, files, using it from a laptop, and how it keeps Linux in a sandbox.">
+  <meta name="theme-color" content="#160960">
+  <link rel="icon" href="img/favicon.png">
+  <link rel="apple-touch-icon" href="img/apple-touch-icon.png">
+  <link rel="preload" href="fonts/lexend.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="sparkle" viewBox="0 0 7 7"><path fill="currentColor" d="M3 0h1v2h1v1h2v1H5v1H4v2H3V5H2V4H0V3h2V2h1z"/></symbol>
+  </svg>
+
+  <div class="docs-band">
+    <header class="wrap top">
+      <a class="brand" href="./"><img class="pixel" src="img/mark.png" width="33" height="30" alt="">wlinux</a>
+      <nav>
+        <a href="docs.html" aria-current="page">Docs</a>
+        <a href="https://github.com/shreya-d2604/wlinux">GitHub</a>
+      </nav>
+    </header>
+    <div class="wrap docs-head">
+      <h1>Docs</h1>
+      <p>Everything wlinux can do, in short sections.</p>
+    </div>
+  </div>
+
+  <div class="wrap docs">
+    <nav class="toc" aria-label="Sections">
+      <p>On this page</p>
+      <ol>
+        <li><a href="#install">Install</a></li>
+        <li><a href="#start">First start</a></li>
+        <li><a href="#terminal">Terminal</a></li>
+        <li><a href="#apps">Get apps</a></li>
+        <li><a href="#code">Code</a></li>
+        <li><a href="#files">Files</a></li>
+        <li><a href="#laptop">From your laptop</a></li>
+        <li><a href="#backup">Back up</a></li>
+        <li><a href="#settings">Settings</a></li>
+        <li><a href="#how">How it works</a></li>
+        <li><a href="#problems">If something goes wrong</a></li>
+        <li><a href="#licence">Licence and credits</a></li>
+      </ol>
+    </nav>
+
+    <main class="doc">
+      <details class="toc-mobile">
+        <summary>On this page</summary>
+        <ol>
+          <li><a href="#install">Install</a></li>
+          <li><a href="#start">First start</a></li>
+          <li><a href="#terminal">Terminal</a></li>
+          <li><a href="#apps">Get apps</a></li>
+          <li><a href="#code">Code</a></li>
+          <li><a href="#files">Files</a></li>
+          <li><a href="#laptop">From your laptop</a></li>
+          <li><a href="#backup">Back up</a></li>
+          <li><a href="#settings">Settings</a></li>
+          <li><a href="#how">How it works</a></li>
+          <li><a href="#problems">If something goes wrong</a></li>
+          <li><a href="#licence">Licence and credits</a></li>
+        </ol>
+      </details>
+
+      <section id="install">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Install</h2>
+        <p>wlinux is not in the Play Store. You install it from this website:</p>
+        <ol>
+          <li>On your phone, open this website and tap <a href="https://github.com/shreya-d2604/wlinux/releases/latest/download/wlinux.apk"><strong>Download APK</strong></a>.</li>
+          <li>Open the downloaded file. If your phone asks, allow your browser to install apps.</li>
+          <li>Tap <strong>Install</strong>. If Google Play Protect says it doesn't know the app, choose to install it anyway.</li>
+        </ol>
+        <p>It needs Android 7 or newer, on a 64-bit phone. Almost every phone from the last few years is one.</p>
+        <p><strong>To update</strong>, download the new APK and install it over the old one. Your Linux and your files stay.</p>
+      </section>
+
+      <section id="start">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>First start</h2>
+        <p>Open wlinux and tap <strong>Open Terminal</strong>. The first start takes a little longer, while Linux sets itself up. Then you see:</p>
+<pre><code>wlinux · Linux on your phone
+System  Alpine Linux v3.24
+Files   ~/Files
+Apps    sudo apk add NAME
+
+~ →</code></pre>
+        <p>That's Alpine Linux, waiting for you to type. Try <code>ls</code>, or <code>sudo apk add python3</code>.</p>
+      </section>
+
+      <section id="terminal">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Terminal</h2>
+        <p>Type commands as on any Linux. Install programs with <code>sudo apk add NAME</code>, and look for them with <code>apk search NAME</code>.</p>
+        <h3>The keys above the keyboard</h3>
+        <ul class="keys" aria-label="Extra keys">
+          <li>Esc</li><li>Tab</li><li>Ctrl</li><li>Alt</li><li>←</li><li>↑</li><li>↓</li><li>→</li><li>-</li><li>/</li><li>|</li><li>~</li>
+        </ul>
+        <p>Ctrl and Alt apply to the next key you type: tap <strong>Ctrl</strong>, then <strong>C</strong>, to stop a program. The button at the bottom right brings the keyboard back.</p>
+        <h3>More terminals</h3>
+        <p>Tap <strong>+</strong> at the top for another terminal. Each one is a tab: tap a tab to switch. Type <code>exit</code> to close a tab you opened with +. The first tab is Linux's own terminal: if it closes, Linux stops and the other tabs close too.</p>
+        <h3>Copy, paste and text size</h3>
+        <ul>
+          <li><strong>Copy:</strong> press and hold to select a word, drag to select more, then tap <strong>Copy</strong>.</li>
+          <li><strong>Paste:</strong> press and hold, then tap <strong>Paste</strong>.</li>
+          <li><strong>Text size:</strong> pinch with two fingers. wlinux remembers the size.</li>
+        </ul>
+      </section>
+
+      <section id="apps">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Get apps</h2>
+        <p>22 programs, ready with one tap. Each says what to type in Terminal once it's installed. Installing needs the internet.</p>
+        <div class="table"><table>
+          <tr><th>Programming</th><td>Python, Node.js, C and C++, Java, PHP, Ruby, SQLite</td></tr>
+          <tr><th>Editors</th><td>micro, nano, Vim, Neovim</td></tr>
+          <tr><th>Tools</th><td>Git, GitHub CLI, SSH, tmux, htop, Midnight Commander, curl, Zip, FFmpeg, Lynx, fastfetch</td></tr>
+        </table></div>
+        <p>Anything else from Alpine Linux installs with <code>sudo apk add NAME</code>. Go and Rust are too much for a phone: building takes minutes, or runs out of memory.</p>
+      </section>
+
+      <section id="code">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Code</h2>
+        <p>A code editor, with colours for common languages and a tab for each open file.</p>
+        <ul>
+          <li><strong>Open a file</strong> from Linux or from the Files folder, or start a <strong>New file</strong>.</li>
+          <li><strong>Run in Terminal</strong> (▶) saves the file and runs it. If it needs a program, such as Python for a <code>.py</code> file, it installs that first.</li>
+          <li>The row above the keyboard has undo, redo, indent and brackets.</li>
+        </ul>
+      </section>
+
+      <section id="files">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Files</h2>
+        <p>The <strong>Files</strong> screen is your folder for files to share. In Terminal, it's <code>~/Files</code>. Import files into it, make folders, and open, share, rename or delete what's there.</p>
+        <p><strong>Linux home</strong>, in the same screen, shows the files you made in Terminal.</p>
+        <p>Other apps see the Files folder too: it's called <strong>wlinux</strong> in Android's Files app and when you pick a file.</p>
+        <div class="note"><p>Keep projects that use <code>npm install</code> or Python's <code>venv</code> in your home folder (<code>cd ~</code>), not in <code>~/Files</code>: they need links, which <code>~/Files</code> can't hold.</p></div>
+      </section>
+
+      <section id="laptop">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>From your laptop</h2>
+        <p>See and edit your phone's files on your laptop, or use its terminal there. It works from anywhere: the phone and the laptop don't need to be on the same Wi-Fi, and you need no account. These steps are for a Linux laptop.</p>
+        <h3>Set up once</h3>
+        <p><strong>On the laptop</strong>, install dumbpipe and sshfs:</p>
+<pre><code>curl -L https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-x86_64.tar.gz | tar xz
+sudo mv dumbpipe /usr/local/bin/
+sudo apt install sshfs
+mkdir -p ~/phone</code></pre>
+        <p><strong>On the phone</strong>, type <code>remote</code> in Terminal. The first time, it installs what it needs, in about 2 minutes. It shows your phone's <strong>ticket</strong>, a long word that starts with <code>endpoint</code>. The ticket never changes, so save it on the laptop once:</p>
+<pre><code>echo YOUR-TICKET &gt; ~/.wlinux-ticket</code></pre>
+        <h3>Each time</h3>
+        <ol>
+          <li><strong>Phone:</strong> type <code>remote</code>. Note the password it shows. It's new each time.</li>
+          <li><strong>Laptop:</strong> in a terminal window that you leave open:
+<pre><code>dumbpipe connect-tcp --addr 127.0.0.1:2222 $(cat ~/.wlinux-ticket)</code></pre></li>
+          <li><strong>Laptop:</strong> in a second window:
+<pre><code>sshfs -p 2222 -o dir_cache=no user@127.0.0.1: ~/phone</code></pre>
+            The first time, type <code>yes</code> if the fingerprint is the one on the phone. Then type the password.</li>
+        </ol>
+        <p>Now <code>~/phone</code> is your phone's Linux, and <code>~/phone/Files</code> is the Files folder. To use the phone's terminal on the laptop instead: <code>ssh -p 2222 user@127.0.0.1</code></p>
+        <p><strong>When you're done:</strong> on the laptop, type <code>fusermount -u ~/phone</code> and close the first window. On the phone, type <code>remote stop</code>.</p>
+        <div class="note"><p>Keep your ticket and password to yourself. Anyone with both can use your phone's Linux while <code>remote</code> is running. For a new ticket, type <code>rm ~/.config/remote/key</code> on the phone, then <code>remote</code> again.</p></div>
+      </section>
+
+      <section id="backup">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Back up</h2>
+        <p>In <strong>Settings</strong>, <strong>Back up</strong> saves your Linux and your files in one file. <strong>Restore</strong> brings them back, also on a new phone.</p>
+      </section>
+
+      <section id="settings">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Settings</h2>
+        <div class="table"><table>
+          <tr><th>Dark mode</th><td>For the whole app, also Terminal and the code editor.</td></tr>
+          <tr><th>Desktop mode</th><td>Floating windows and a taskbar.</td></tr>
+          <tr><th>Use the home network</th><td>Lets Linux reach devices on your Wi-Fi, such as your router or computer. Off at first. The internet always works.</td></tr>
+          <tr><th>Storage</th><td>How much space Linux uses. It can grow to 4 GB.</td></tr>
+          <tr><th>Memory</th><td>Linux can use up to 512 MB (256 MB on phones with 3 GB or less), only while it's open.</td></tr>
+          <tr><th>Reset Linux</th><td>Deletes every program and file in it and starts fresh.</td></tr>
+          <tr><th>Licences</th><td>The notices of the programs inside wlinux.</td></tr>
+        </table></div>
+      </section>
+
+      <section id="how">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>How it works</h2>
+        <p><strong>It runs on wasmtime.</strong> The Linux kernel is a WebAssembly program, from <a href="https://github.com/pithings/unkernel">unkernel</a>, and wlinux runs it right on the phone with <a href="https://wasmtime.dev">wasmtime</a>. Linux programs are normal Alpine Linux programs for 64-bit Arm. The kernel runs them, and turns the parts that run often into WebAssembly so they run faster.</p>
+        <p><strong>It is sandboxed.</strong> Linux is kept away from the rest of your phone in three ways:</p>
+        <ol>
+          <li><strong>WebAssembly:</strong> Linux can only use its own memory. It reaches the app only through a few fixed connections: a console, its disk, a virtual network cable, a clock and random numbers. The app checks everything that comes through them.</li>
+          <li><strong>An isolated Android process:</strong> Linux runs in a separate process that Android gives no permissions, no files and no network of its own.</li>
+          <li><strong>The app decides what Linux gets:</strong> its own disk, the Files folder, and the internet. Devices on your Wi-Fi are blocked unless you turn on <strong>Use the home network</strong>.</li>
+        </ol>
+        <p>So Linux can't see your photos, contacts, messages or other apps. It only sees the files you put in the Files folder.</p>
+      </section>
+
+      <section id="problems">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>If something goes wrong</h2>
+        <div class="table"><table>
+          <tr><th>Linux stops when I clear my recent apps</th><td>Some phones, such as Xiaomi, Redmi and POCO, end apps that you swipe away. Lock wlinux in the recent apps: press and hold it there and tap the lock. Then tap + or Open Terminal to start Linux again.</td></tr>
+          <tr><th>It's slow</th><td>Linux programs don't run directly on the phone's processor, so they are slower than on a computer. Parts that run often get faster as they run. Big builds, such as Java or C++, take a while.</td></tr>
+          <tr><th><code>npm install</code> fails in ~/Files</th><td>Work in your home folder instead (<code>cd ~</code>). See <a href="#files">Files</a>.</td></tr>
+          <tr><th>Get apps can't install</th><td>Check that the phone is online. Installing downloads the program from Alpine Linux.</td></tr>
+        </table></div>
+        <p>Still stuck? <a href="https://github.com/shreya-d2604/wlinux/issues">Open an issue on GitHub</a>, with the app log from <strong>Settings → App log</strong>.</p>
+      </section>
+
+      <section id="licence">
+        <h2><svg aria-hidden="true"><use href="#sparkle"/></svg>Licence and credits</h2>
+        <p>wlinux's own code is under the MIT licence. The Linux kernel inside it is a separate program under the GPL, version 2; <a href="https://github.com/pithings/unkernel/tree/v0.3.0-261211-8c60aa6">its source is here</a>.</p>
+        <p>Built on <a href="https://github.com/pithings/unkernel">unkernel</a> by Pooya Parsa, <a href="https://alpinelinux.org">Alpine Linux</a> and <a href="https://wasmtime.dev">wasmtime</a>. <code>remote</code> uses <a href="https://github.com/n0-computer/dumbpipe">dumbpipe</a>. Every notice is in the app, in <strong>Settings → Licences</strong>.</p>
+      </section>
+    </main>
+  </div>
+
+  <footer class="wrap footer">
+    <a class="brand" href="./"><img class="pixel" src="img/header.png" width="71" height="22" alt="wlinux"></a>
+    <span>MIT licence · Built on <a href="https://github.com/pithings/unkernel">unkernel</a>, <a href="https://alpinelinux.org">Alpine Linux</a> and <a href="https://wasmtime.dev">wasmtime</a></span>
+    <span class="links"><a href="./">Home</a><a href="https://github.com/shreya-d2604/wlinux">GitHub</a></span>
+  </footer>
+</body>
+</html>
