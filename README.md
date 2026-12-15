@@ -6,6 +6,18 @@ Linux on your Android phone. Open the app, tap **Terminal**, and you have Alpine
 install programs with `sudo apk add NAME`. It runs in a sandbox, so it cannot touch the rest
 of your phone. It needs a 64-bit phone.
 
+<p align="center">
+  <img src="docs/screenshots/home.png" width="23%" alt="wlinux's home screen: Linux is ready, with Open Terminal and quick actions for Get apps, Code, Files and Settings">
+  <img src="docs/screenshots/terminal.png" width="23%" alt="Terminal with a second terminal open in a tab: the welcome text, then python3 dice.py rolls five dice">
+  <img src="docs/screenshots/apps.png" width="23%" alt="Get apps: Python, Node.js and Ruby installed; C and C++, Java and PHP ready to install">
+  <img src="docs/screenshots/code.png" width="23%" alt="Code, the editor: dice.py with its Python in colour">
+</p>
+<p align="center"><sub>Home · Terminal, with a second one in a tab · Get apps · Code</sub></p>
+
+Built on [unkernel](https://github.com/pithings/unkernel) by [Pooya Parsa](https://github.com/pi0):
+the Linux kernel compiled to WebAssembly. wlinux takes the kernel and the Alpine Linux disk from an
+unkernel release (v0.3.0) and runs them on the phone with [wasmtime](https://wasmtime.dev).
+
 ## Use your phone's Linux from your laptop
 
 See and edit your phone's files on your laptop, or use its terminal there. It works from
