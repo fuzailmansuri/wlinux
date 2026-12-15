@@ -14,7 +14,28 @@ of your phone. It needs a 64-bit phone.
 
 Built on [unkernel](https://github.com/pithings/unkernel) by [Pooya Parsa](https://github.com/pi0):
 the Linux kernel compiled to WebAssembly. wlinux takes the kernel and the Alpine Linux disk from an
-unkernel release (v0.3.0) and runs them on the phone with [wasmtime](https://wasmtime.dev).
+unkernel release (v0.3.0).
+
+## How it works
+
+**It runs on wasmtime.** The Linux kernel is a WebAssembly program, and wlinux runs it right on
+the phone with [wasmtime](https://wasmtime.dev) (version 51). Linux programs are normal Alpine
+Linux programs for 64-bit Arm. The kernel runs them, and turns the parts that run often into
+WebAssembly so they run faster.
+
+**It is sandboxed.** Linux is kept away from the rest of your phone in three ways:
+
+1. **WebAssembly:** Linux can only use its own memory. It reaches the app only through a few
+   fixed connections: a console, its disk, a virtual network cable, a clock and random numbers.
+   The app checks everything that comes through them.
+2. **An isolated Android process:** Linux runs in a separate process that Android gives no
+   permissions, no files and no network of its own.
+3. **The app decides what Linux gets:** its own disk, the app's Files folder (`~/Files` in
+   Linux), and the internet. Devices on your Wi-Fi, such as your router, are blocked unless you
+   turn on **Settings → Use the home network**.
+
+So Linux cannot see your photos, contacts, messages or other apps. It only sees the files you
+put in the Files folder.
 
 ## Use your phone's Linux from your laptop
 
