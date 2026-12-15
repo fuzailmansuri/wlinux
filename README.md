@@ -4,6 +4,8 @@ Linux on your Android phone. Open the app, tap **Terminal**, and you have Alpine
 install programs with `sudo apk add NAME`. It runs in a sandbox, so it cannot touch the rest
 of your phone. It needs a 64-bit phone.
 
+**Download it and read the docs at [wlinux.vercel.app](https://wlinux.vercel.app).**
+
 <p align="center">
   <img src="docs/screenshots/home.png" width="23%" alt="wlinux's home screen: Linux is ready, with Open Terminal and quick actions for Get apps, Code, Files and Settings">
   <img src="docs/screenshots/terminal.png" width="23%" alt="Terminal with a second terminal open in a tab: the welcome text, then python3 dice.py rolls five dice">
