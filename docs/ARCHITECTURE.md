@@ -278,6 +278,12 @@ The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm modul
   - "Get apps" (`LinuxApps`, `GetAppsScreen`) sends `apk` commands on the first.
   - "Linux home" in the Files screen (`LinuxFiles`) uses the second, so that an install does
     not hold it up. Files come out as copies in the cache folder.
+- More terminals: the "+" after the tabs in the phone's top bar (or after the apps button of
+  the desktop taskbar) opens "Terminal 2" and so on. The app has Linux start
+  `/usr/libexec/wlinux-term` (`crates/guest-term`, built for Linux by `scripts/kernel`) on the
+  second line; it calls 10.0.2.2:567, the third, and runs the user's login shell in a
+  terminal of its own (a pty). The app sends it packets with what is typed and the window's
+  size. Closing such a window ends its shell; closing the first ends Linux and all of them.
 - The disk file is sparse: it grows as Linux writes, and shrinks when Linux deletes
   (`disk.rs`, discard). `zone.rs` adds the phone's time zone to the files Linux starts with.
 - A backup (`backup.rs`, `LinuxBackup`) is a `.tar.gz` with the disk as a sparse file and
@@ -285,9 +291,12 @@ The Terminal on 64-bit phones: Alpine Linux on the unkernel kernel, a wasm modul
   restore may come from anyone: it is unpacked and checked in `linux.restore/` first, only
   plain files and folders are taken, and then it replaces the disk with a rename.
 - `remote`, a command in Linux (`guest-remote.sh`), lets a computer log in from outside: an SSH
-  server that only Linux itself can reach, and Cloudflare's tunnel to it, which is an ordinary
-  connection outwards. The password is new each time, and `remote stop` locks it and cuts off
-  whoever is logged in. The guide for users is `docs/REMOTE.md`.
+  server that only Linux itself can reach, and dumbpipe to it, which reaches a relay with an
+  ordinary connection outwards (it needs no UDP). dumbpipe (MIT or Apache-2.0) is not in the
+  APK: `remote` downloads one pinned version and checks its SHA-256. Its key, in
+  `~/.config/remote/key`, makes the ticket, so the ticket stays; the password is new each time,
+  and `remote stop` locks it and cuts off whoever is logged in. The guides for users are
+  `README.md` and `docs/REMOTE.md`.
 - What comes out of the isolated process is hostile input to all of these.
 - `scripts/kernel` fetches the kernel and Alpine into target/machine and adds our own files
   for Linux; Gradle packs them.

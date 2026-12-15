@@ -319,12 +319,33 @@ fn desktop_focus_decorations_and_taskbar() {
     click(&d, 786, 14);
     assert_eq!(kinds(&events(&d, 1)), [ev::CLOSE]);
 
-    // Taskbar: the apps button opens the launcher, a window button focuses.
+    // Taskbar: the apps button opens the launcher, the "+" asks for a
+    // terminal, a window button focuses.
     while d.wait_shell_event(Duration::ZERO).is_some() {}
     click(&d, 20, 480);
     assert_eq!(d.wait_shell_event(Duration::ZERO), Some(ShellEvent::OpenLauncher));
-    click(&d, 210, 480);
+    click(&d, 60, 480);
+    assert_eq!(d.wait_shell_event(Duration::ZERO), Some(ShellEvent::NewTerminal));
+    click(&d, 300, 480);
     assert_eq!(focused(&d), [b]);
+}
+
+#[test]
+fn phone_tabs_switch_windows_and_the_plus_asks_for_a_terminal() {
+    let d = display();
+    d.set_surface(480, 320, 160);
+    let (a, _sink_a) = d.create_terminal("Terminal");
+    let (b, _sink_b) = d.create_terminal("Terminal 2");
+    assert_eq!(focused(&d), [b]);
+    // The status bar, 24 high: tabs 160 wide, then the "+", 48 wide.
+    tap(&d, 100.0, 12.0);
+    assert_eq!(focused(&d), [a]);
+    while d.wait_shell_event(Duration::ZERO).is_some() {}
+    tap(&d, 340.0, 12.0);
+    assert_eq!(d.wait_shell_event(Duration::ZERO), Some(ShellEvent::NewTerminal));
+    tap(&d, 400.0, 12.0);
+    assert_eq!(d.wait_shell_event(Duration::ZERO), None);
+    assert_eq!(focused(&d), [a]);
 }
 
 #[test]

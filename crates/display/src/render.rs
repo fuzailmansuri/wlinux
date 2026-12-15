@@ -1,7 +1,7 @@
 //! Drawing the scene: phone (focused window under a status bar) or desktop
 //! (decorated floating windows above a taskbar).
 
-use wlx_api::Mode;
+use wlx_api::{Mode, WindowId};
 
 use crate::draw::{BLACK, Canvas, Metrics, Rect, fit};
 use crate::font;
@@ -18,9 +18,11 @@ impl State {
                 }
                 let bar = Rect::new(0, 0, self.width as i32, m.bar);
                 c.fill(bar, self.look.surface);
-                let title = self.focused().map_or("", |w| w.title.as_str());
-                let max_w = bar.w - self.clock_w(&m) - m.pad;
-                text_in(c, bar, m.pad, title, self.look.text, max_w, m.s);
+                let (tabs, plus) = self.phone_tabs(&m);
+                for (id, r) in tabs {
+                    self.draw_tab(c, id, r, &m);
+                }
+                self.draw_plus(c, plus, &m);
                 self.draw_clock(c, bar, clock, &m);
             }
             Mode::Desktop => {
@@ -125,18 +127,33 @@ impl State {
             }
         }
 
+        self.draw_plus(c, Rect::new(m.task, bar.y, m.task, m.task), m);
+
         for (id, r) in self.task_buttons(m) {
-            let Some(w) = self.win(id) else { continue };
-            let focused = self.focus == Some(id);
-            if focused {
-                c.fill(r, self.look.surface2);
-                c.fill(Rect::new(r.x, r.y + r.h - m.gap / 2 - 1, r.w, m.gap / 2 + 1), self.look.accent);
-            }
-            c.set_clip(r);
-            text_in(c, r, r.x + m.pad, &w.title, if focused { self.look.text } else { self.look.muted }, r.w - 2 * m.pad, m.s);
-            c.reset_clip();
+            self.draw_tab(c, id, r, m);
         }
         self.draw_clock(c, bar, clock, m);
+    }
+
+    /// A window's button in the taskbar, or its tab in phone mode.
+    fn draw_tab(&self, c: &mut Canvas, id: WindowId, r: Rect, m: &Metrics) {
+        let Some(w) = self.win(id) else { return };
+        let focused = self.focus == Some(id);
+        if focused {
+            c.fill(r, self.look.surface2);
+            c.fill(Rect::new(r.x, r.y + r.h - m.gap / 2 - 1, r.w, m.gap / 2 + 1), self.look.accent);
+        }
+        c.set_clip(r);
+        text_in(c, r, r.x + m.pad, &w.title, if focused { self.look.text } else { self.look.muted }, r.w - 2 * m.pad, m.s);
+        c.reset_clip();
+    }
+
+    /// The "+" that opens another terminal, centred in `r`.
+    fn draw_plus(&self, c: &mut Canvas, r: Rect, m: &Metrics) {
+        let (len, t) = (r.h / 2, (m.gap / 2).max(1));
+        let (x, y) = (r.x + r.w / 2, r.y + r.h / 2);
+        c.fill(Rect::new(x - len / 2, y - t / 2, len, t), self.look.text);
+        c.fill(Rect::new(x - t / 2, y - len / 2, t, len), self.look.text);
     }
 }
 

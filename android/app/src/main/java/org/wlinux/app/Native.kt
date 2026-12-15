@@ -138,6 +138,10 @@ object Native {
      *  "end" and the exit status. [line] is 0 to 2. -1 if Linux does not answer. Blocks. */
     external fun callLinux(line: Int): Int
 
+    /** Another terminal in the running machine, with a shell of its own: its window id; -1 if
+     *  it cannot be opened, -2 if the machine is not running. Blocks. */
+    external fun newLinuxTerminal(): Int
+
     /** Linux writes its files to the disk now. May block. */
     external fun syncLinux()
 

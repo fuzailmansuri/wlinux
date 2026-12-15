@@ -1,92 +1,86 @@
 # wlinux
 
-Linux on your Android phone. wlinux runs Alpine Linux inside a WebAssembly sandbox in one app,
-so you can use a terminal and install normal Linux programs with `sudo apk add NAME`. The
-Linux terminal needs a 64-bit phone.
+Linux on your Android phone. Open the app, tap **Terminal**, and you have Alpine Linux:
+install programs with `sudo apk add NAME`. It runs in a sandbox, so it cannot touch the rest
+of your phone. It needs a 64-bit phone.
 
-## See the phone's files on your laptop
+## Use your phone's Linux from your laptop
 
-Your laptop can show the phone's Linux as one of its folders. What you save on the phone, in
-Terminal or in Code, is there on the laptop at once. Nothing is copied: the files stay on the
-phone. The phone and the laptop do not have to be on the same Wi-Fi.
+See and edit your phone's files on your laptop, or use its terminal there. It works from
+anywhere: the phone and the laptop do not need to be on the same Wi-Fi, and you need no
+account.
 
-This needs a Linux laptop; it was tried with Ubuntu. Mac and Windows: not tried.
+Your files stay on the phone. You can save a copy on your laptop whenever you like.
 
-**Once, on the laptop:**
+These steps are for a Linux laptop (tried with Ubuntu).
 
-1. Install `cloudflared`: https://github.com/cloudflare/cloudflared
-2. Install `sshfs` and make a folder for the phone:
+### Set up once
 
-       sudo apt install sshfs
-       mkdir -p ~/phone
+**On the laptop**, install dumbpipe and sshfs:
 
-**Each time:**
+    curl -L https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-x86_64.tar.gz | tar xz
+    sudo mv dumbpipe /usr/local/bin/
+    sudo apt install sshfs
+    mkdir -p ~/phone
 
-1. On the phone, in wlinux's Terminal, type `remote`. The first time it installs what it
-   needs, which takes about 2 minutes. It shows a command, a password and a fingerprint. Wait
-   a minute.
-2. On the laptop, with the `user@ADDRESS` part of the command that `remote` shows:
+**On the phone**, open Terminal and type `remote`. The first time, it installs what it needs,
+which takes about 2 minutes. It shows your phone's **ticket**, a long word that starts with
+`endpoint`. The ticket never changes, so save it on the laptop once:
 
-       sshfs -o ProxyCommand="cloudflared access ssh --hostname %h" -o dir_cache=no user@ADDRESS: ~/phone
+    echo YOUR-TICKET > ~/.wlinux-ticket
 
-   Answer `yes` if the fingerprint is the one on the phone, then type the password.
-3. `~/phone` is now Linux's home folder on the phone, and `~/phone/Files` is the Files app's
-   folder. Open them with any program, for example `code ~/phone`.
-4. When you are done: `fusermount -u ~/phone` on the laptop, then `remote stop` on the phone.
+Tip: on the phone, press and hold the ticket to select it, then copy it and send it to yourself.
 
-"Connection reset by peer" means Cloudflare does not know the address yet: wait a minute and
-try again. If a new address still does not work after a few minutes, Cloudflare may be
-refusing new tunnels from your internet for a while, because too many were made: try again
-in an hour, and type `remote` only once each time. Whoever has the address and the password
-can use your phone's Linux, so give them to nobody. Both are new each time.
+### Each time
 
-More, such as logging in to the phone's Linux from the laptop: [docs/REMOTE.md](docs/REMOTE.md).
+1. **Phone:** type `remote`. Note the password it shows. It is new each time.
+2. **Laptop:** in a terminal window that you leave open:
 
-## Keep a copy of the phone's files on your laptop
+       dumbpipe connect-tcp --addr 127.0.0.1:2222 $(cat ~/.wlinux-ticket)
 
-`~/phone` shows the phone's files only while it is connected. To keep a copy on the laptop that
-stays, use `rsync`, in one of two ways. Either way, it copies only what changed since the last
-time. A file you delete on the phone stays in the copy, and changes you make to the copy do not
-go back to the phone.
+3. **Laptop:** in a second window:
 
-### From anywhere, through Cloudflare
+       sshfs -p 2222 -o dir_cache=no user@127.0.0.1: ~/phone
 
-The phone and the laptop can be on any internet. First connect `~/phone` as above, then on the
-laptop:
+   The first time, type `yes` if the fingerprint is the one on the phone. Then type the
+   password.
+
+That's it: `~/phone` is now your phone's Linux, and `~/phone/Files` is the app's Files folder.
+Open them with any program, for example `code ~/phone`. What you save on the phone shows up
+there right away.
+
+To use the phone's terminal on the laptop instead: `ssh -p 2222 user@127.0.0.1`
+
+**When you are done:** on the laptop, type `fusermount -u ~/phone` and close the first window.
+On the phone, type `remote stop`. If `fusermount` says "not found", `~/phone` was already
+closed: that happens when the first window stops first, and it is fine.
+
+### Save a copy on your laptop
+
+While you are connected:
 
     rsync -a ~/phone/Files/ ~/phone-files/
 
-To copy every 10 seconds while you work, until the connection ends or you press Ctrl+C:
+It copies only what changed, and the copy stays when you disconnect. Files that you delete on
+the phone stay in the copy.
 
-    while rsync -a ~/phone/Files/ ~/phone-files/; do sleep 10; done
+### If something goes wrong
 
-### On the same Wi-Fi, without Cloudflare
+| You see | Do this |
+|---|---|
+| `Connection refused` | The first window is not running. Do step 2 again. |
+| `Connection closed`, or nothing happens | Check that `remote` is running on the phone. If it has just started, wait a minute and try again. |
+| `Permission denied` | Wrong password. It is new each time you type `remote`. |
+| `REMOTE HOST IDENTIFICATION HAS CHANGED` | Linux on the phone was reset. Type `ssh-keygen -R "[127.0.0.1]:2222"` on the laptop and try again. |
 
-Here the phone sends its files straight to the laptop. Both must be on the same Wi-Fi.
+**Keep your ticket and password to yourself.** Anyone with both can use your phone's Linux
+while `remote` is running. For a new ticket, type `rm ~/.config/remote/key` on the phone, then
+`remote` again.
 
-**Once:**
-
-1. On the laptop, install an SSH server, so that the phone can log in to it:
-
-       sudo apt install openssh-server
-
-   Find the laptop's address on the Wi-Fi: `hostname -I` on the laptop shows it first, for
-   example `192.168.1.20`. Find its fingerprint:
-   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`
-2. On the phone, in wlinux's Settings, turn on **Use the home network**.
-3. On the phone, in Terminal: `sudo apk add rsync`
-
-**Each time**, on the phone, with your user name on the laptop and its address:
-
-    rsync -a ~/Files/ NAME@ADDRESS:phone-files/
-
-The first time, answer `yes` if the fingerprint is the laptop's. Then type the laptop's
-password. The files are in `~/phone-files` on the laptop.
-
-To undo this: turn **Use the home network** off again, and on the phone type
-`ssh-keygen -R ADDRESS` so that it forgets the laptop. To stop other devices on the Wi-Fi from
-logging in to the laptop: `sudo systemctl disable --now ssh` on the laptop.
+More, such as sharing one screen or copying files: [docs/REMOTE.md](docs/REMOTE.md).
 
 ## Licence
 
 MIT, see [LICENSE](LICENSE). The Linux kernel in the app is a separate GPL-2.0 program.
+`remote` downloads [dumbpipe](https://github.com/n0-computer/dumbpipe) (MIT or Apache-2.0)
+the first time you use it.

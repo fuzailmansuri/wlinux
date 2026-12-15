@@ -335,6 +335,7 @@ pub extern "system" fn Java_org_wlinux_app_Native_waitShellEvent<'a>(
                 Some(ShellEvent::OpenLauncher) => "open_launcher",
                 Some(ShellEvent::WindowsChanged) => "windows_changed",
                 Some(ShellEvent::ShowKeyboard) => "show_keyboard",
+                Some(ShellEvent::NewTerminal) => "new_terminal",
                 None => "",
             },
             None => {

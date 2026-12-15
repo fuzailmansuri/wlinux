@@ -24,7 +24,7 @@ import kotlinx.coroutines.runBlocking
 import org.wlinux.app.Native
 
 /**
- * The Linux machine: Alpine Linux in one terminal window. Its processor runs in
+ * The Linux machine: Alpine Linux in terminal windows. Its processor runs in
  * [MachineService], an isolated process that can open no file and no network
  * connection: it has only the sockets and the disk passed to it here. Linux sees
  * the Files app's folder as ~/Files.
@@ -87,6 +87,10 @@ object Machine {
         if (opened.size > 1) start(context, ArrayList(opened.drop(1).map(ParcelFileDescriptor::adoptFd)))
         return opened[0]
     }
+
+    /** Another terminal, with a shell of its own; the first if Linux is not running.
+     *  Returns the window id, or -1. Blocks. */
+    fun newTerminal(context: Context): Int = Native.newLinuxTerminal().let { if (it == -2) open(context) else it }
 
     /** Has Linux running, for a [LinuxCall]. Blocks. */
     fun ensure(context: Context) {

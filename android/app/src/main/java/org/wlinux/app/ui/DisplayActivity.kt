@@ -113,6 +113,7 @@ class DisplayActivity : ComponentActivity() {
                     "open_launcher" -> runOnUiThread { launcherShown = true }
                     "windows_changed" -> windowsChanged()
                     "show_keyboard" -> runOnUiThread { setKeyboard(true) }
+                    "new_terminal" -> newTerminal()
                 }
             }
         }
@@ -161,6 +162,13 @@ class DisplayActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    /** The "+" after the tabs: another terminal. */
+    private fun newTerminal() = thread(name = "wlinux-new-terminal") {
+        // Phones that cannot run Linux have the small shell of the .wasm apps.
+        val window = if (Machine.supported(this)) Machine.newTerminal(applicationContext) else Native.openTerminal()
+        if (window < 0) runOnUiThread { toast("Could not open another terminal") }
     }
 
     private fun startTile(tile: Tile) {

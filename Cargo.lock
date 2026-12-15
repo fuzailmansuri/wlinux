@@ -2421,6 +2421,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "wlx-guest-term"
+version = "0.1.0"
+
+[[package]]
 name = "wlx-jni"
 version = "0.1.0"
 dependencies = [

@@ -1,76 +1,91 @@
-# Connect your phone's Linux and your laptop
+# Your phone's Linux and your laptop
 
-They do not have to be on the same Wi-Fi. The connection goes over the internet, through
-Cloudflare's free tunnel.
+The [README](../README.md) has the main steps: set up once, then `remote` on the phone,
+`dumbpipe` and `sshfs` on the laptop. This page has more.
 
-**You do not need a Cloudflare account.** Each time, wlinux gets a temporary address of its own.
-wlinux contains no Cloudflare account, so nobody shares one.
+## How it works
 
-Install `cloudflared` on the laptop once: https://github.com/cloudflare/cloudflared
+`remote` starts an SSH server that only Linux itself can reach, and
+[dumbpipe](https://github.com/n0-computer/dumbpipe), which connects out to a free relay on the
+internet. Your laptop's `dumbpipe` finds the phone through that relay by its ticket. So the
+phone and the laptop can be on any internet, and the phone opens nothing to its network.
 
-## Laptop to phone
+- **The ticket** stays the same each time, so you save it on the laptop once. It comes from a
+  key in `~/.config/remote/key` on the phone. For a new ticket: `rm ~/.config/remote/key`,
+  then `remote`.
+- **The password** is new each time you type `remote`.
+- **`remote stop`** cuts off everyone at once and locks the password.
 
-1. On the phone, in Terminal, type `remote`. The first time it installs what it needs, which
-   takes about 2 minutes.
-2. It shows a command, a password and a fingerprint. Wait a minute, then run the command on the
-   laptop.
-3. The laptop shows a fingerprint and asks whether to go on. If it is the one on the phone, answer
-   `yes`, then type the password.
-4. When you are done, type `remote stop` on the phone. It cuts off everyone at once.
+Whoever has the ticket and the password can use your phone's Linux, with everything in it and
+in the Files folder, while `remote` is running. Give them to nobody. Leave wlinux running
+meanwhile.
 
-Whoever has the address and the password can use your phone's Linux, with everything in it and in
-the shared folder. Give them to nobody. Both are new each time. Leave wlinux running meanwhile.
+The relay is run by dumbpipe's makers, for free, without a promise that it is always up.
 
-To see the same screen on both, type `tmux new -A -s work` on the phone and on the laptop.
+## Share one screen
 
-To copy a file from the laptop to the shared folder, with the address that `remote` shows:
+Log in from the laptop with `ssh -p 2222 user@127.0.0.1` (with the first window of the README
+running). Then type `tmux new -A -s work` on the phone and on the laptop: both show the same
+terminal.
 
-    scp -o ProxyCommand="cloudflared access ssh --hostname %h" photo.jpg user@ADDRESS:Files/
+## Copy one file
 
-## See the phone's files on the laptop
+With the first window of the README running, from the laptop to the phone's Files folder:
 
-The laptop can show the phone's Linux as one of its folders. What you save on the phone, in
-Terminal or in Code, is there on the laptop at once. Nothing is copied: the files stay on the
-phone. This needs a Linux laptop; it was tried with Ubuntu. Mac and Windows: not tried.
+    scp -P 2222 photo.jpg user@127.0.0.1:Files/
 
-Once, on the laptop:
+And back:
 
-    sudo apt install sshfs
-    mkdir -p ~/phone
+    scp -P 2222 user@127.0.0.1:Files/photo.jpg .
 
-Each time:
+## Save a copy on the same Wi-Fi, without the relay
 
-1. On the phone, type `remote` and wait a minute.
-2. On the laptop, with the `user@ADDRESS` part of the command that `remote` shows:
+Here the phone sends its files straight to the laptop. Both must be on the same Wi-Fi.
 
-       sshfs -o ProxyCommand="cloudflared access ssh --hostname %h" -o dir_cache=no user@ADDRESS: ~/phone
+**Once:**
 
-   Answer `yes` if the fingerprint is the one on the phone, then type the password.
-3. `~/phone` is now Linux's home folder on the phone, and `~/phone/Files` is the Files app's
-   folder. Open them with any program, for example `code ~/phone`.
-4. When you are done: `fusermount -u ~/phone` on the laptop, then `remote stop` on the phone.
+1. On the laptop, install an SSH server, so that the phone can log in to it:
 
-`dir_cache=no` makes the laptop ask the phone every time, so a change shows at once.
-"Connection reset by peer" means Cloudflare does not know the address yet: wait a minute and
-try again.
+       sudo apt install openssh-server
 
-## Phone to laptop
+   `hostname -I` on the laptop shows its address first, for example `192.168.1.20`.
+   `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` shows its fingerprint.
+2. On the phone, in wlinux's Settings, turn on **Use the home network**.
+3. On the phone, in Terminal: `sudo apk add rsync`
 
-Here the laptop (Linux or a Mac) has the tunnel. It needs an SSH server; on Ubuntu or Debian:
-`sudo apt install openssh-server`.
+**Each time**, on the phone, with your user name on the laptop and its address:
 
-1. On the laptop: `cloudflared tunnel --url ssh://localhost:22`. It shows an address that ends in
-   `.trycloudflare.com`.
-2. On the phone, once:
+    rsync -a ~/Files/ NAME@ADDRESS:phone-files/
 
-       sudo apk add openssh
-       sudo apk add --repository https://dl-cdn.alpinelinux.org/alpine/edge/testing cloudflared
+The first time, answer `yes` if the fingerprint is the laptop's. Then type the laptop's
+password. The files are in `~/phone-files` on the laptop.
 
-3. On the phone, with your user name on the laptop:
+To undo this: turn **Use the home network** off again, and on the phone type
+`ssh-keygen -R ADDRESS`. To stop other devices on the Wi-Fi from logging in to the laptop:
+`sudo systemctl disable --now ssh` on the laptop.
 
-       ssh -o ProxyCommand="cloudflared access ssh --hostname %h" NAME@ADDRESS
+## From the phone to the laptop
 
-4. When you are done, press Ctrl+C on the laptop.
+Here the laptop is the one you log in to. Not tried yet.
 
-While this runs, anyone who has the address can try to log in to your laptop. Have a strong
-password there.
+1. On the laptop, install an SSH server: `sudo apt install openssh-server`. Then:
+
+       dumbpipe listen-tcp --host 127.0.0.1:22
+
+   It shows a long ticket. Send it to your phone.
+2. On the phone, type `remote` once, so that dumbpipe is there, then `remote stop`.
+3. On the phone, with the laptop's ticket and your user name on the laptop:
+
+       dumbpipe connect-tcp --addr 127.0.0.1:2200 TICKET > /dev/null 2>&1 &
+       ssh -p 2200 NAME@127.0.0.1
+
+4. When you are done: Ctrl+C on the laptop, and `pkill dumbpipe` on the phone.
+
+While the laptop's `dumbpipe` runs, whoever has its ticket can try to log in to your laptop.
+Have a strong password there.
+
+## Mac and Windows
+
+dumbpipe has downloads for both on its
+[releases page](https://github.com/n0-computer/dumbpipe/releases). Logging in with `ssh` works
+there too. Not tried yet; `sshfs` needs more on both.

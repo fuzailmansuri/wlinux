@@ -8,7 +8,8 @@
   WASM_OPT=/path/to/wasm-opt scripts/kernel
 
 Without WASM_OPT it only writes boot.wasm again, which also has our own files
-for Linux (layer()).
+for Linux (layer()). One of them is built here: crates/guest-term, for Linux's
+processor (arm64 on every phone), linked with Rust's own linker.
 
 Both come from a pinned unkernel release and are checked against the hashes
 below. They are separate programs under their own licences (the kernel:
@@ -33,6 +34,7 @@ FILES = {
     "unkernel-up.wasm.gz": "5013712ef17298b0c014631d4272654e7f12d16e84421253a2216bd56fab307a",
 }
 STACKS_PAGES = 16  # 1 MiB: the saved stack of one task has to fit
+GUEST = "aarch64-unknown-linux-musl"
 
 
 def fetch(name, sha256):
@@ -88,13 +90,25 @@ def add_stacks(b):
     return out
 
 
+def guest_term():
+    """The program of each further terminal (crates/guest-term)."""
+    env = {**os.environ, "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER": "rust-lld"}
+    subprocess.run([ROOT / "scripts/build", "cargo", "build", "--release", "-p", "wlx-guest-term", "--target", GUEST],
+                   check=True, env=env)
+    target = pathlib.Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+    return (target / GUEST / "release/wlinux-term").read_bytes()
+
+
 def layer():
-    """Our own files for Linux, which lie over Alpine's: path, mode, content."""
+    """Our own files for Linux, which lie over Alpine's: path, mode, content.
+    Folders that unkernel's layer does not have come first."""
     ours = ROOT / "crates/machine"
     return [
         ("kw/layer/etc/profile.d/wlinux.sh", 0o100644, (ours / "guest-login.sh").read_bytes()),
         ("kw/layer/usr/lib/kw/welcome", 0o100755, (ours / "guest-welcome.sh").read_bytes()),
         ("kw/layer/usr/bin/remote", 0o100755, (ours / "guest-remote.sh").read_bytes()),
+        ("kw/layer/usr/libexec", 0o040755, b""),
+        ("kw/layer/usr/libexec/wlinux-term", 0o100755, guest_term()),
     ]
 
 

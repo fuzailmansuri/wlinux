@@ -325,18 +325,32 @@ Steps:
      chose, navy and blue, with a light version and a switch; see `docs/ARCHITECTURE.md`, "Look".
      Only the look changed: nothing was added that the app could not do before. Paint is left out of the APK; its
      source stays, for the web version's tests.
-   - `remote` (2026-12-15): logs a laptop in to the phone's Linux over Cloudflare's free tunnel,
-     with tmux to share one screen. No account. The address and password are new each time.
-     Checked in the app on the emulator: logging in through Cloudflare, a wrong password, root,
-     and `remote stop` with somebody logged in. The laptop needs `cloudflared`, which Alpine has
-     only in edge/testing. No Cloudflare account is in the app or needed. `docs/REMOTE.md` is
-     the guide, also for going from the phone to a laptop.
-     Checked on the real phone 2026-12-15 with an Ubuntu 22.04 laptop: `sshfs` shows the
-     phone's Linux as a folder on the laptop, and a file made on the phone showed there. The
-     first try said "Connection reset by peer": the address was not known yet.
+   - `remote` (2026-12-15): logs a laptop in to the phone's Linux, with tmux to share one
+     screen and `sshfs` to see its files on the laptop. No account. First over Cloudflare's free
+     tunnel; then dumbpipe (user's choice, 2026-12-15), because Cloudflare refused new tunnels
+     ("429") after several `remote` in an hour from one home network, and each new address
+     took a minute to work. dumbpipe's ticket stays the same (its key stays), the password is
+     new each time. The laptop needs `dumbpipe` instead of `cloudflared`. `README.md` and
+     `docs/REMOTE.md` are the guides; going from the phone to a laptop is not tried.
+     Tried by hand on the real phone 2026-12-15 with an Ubuntu 22.04 laptop: dumbpipe 0.40.4
+     runs in Linux; the laptop connected with the short ticket in 8 s and `sshfs` showed the
+     phone's files, and an edit in Code showed there. At its start dumbpipe said "Failed to
+     connect to the home relay", yet connected.
    - Claude Code runs in Linux (tried on the laptop with 512 MB, 2026-12-15): `apk add nodejs npm
      git`, then `npm install -g @anthropic-ai/claude-code`, 2 minutes and 312 MB; its first
      screen after 4 s. Not tried: logging in, long sessions, a phone. Not in "Get apps" yet.
+   - More terminals (the user's request, 2026-12-15): a "+" after tabs in the phone's top bar
+     opens another Linux terminal with a shell of its own; the tabs switch between windows.
+     Linux has one console, so each further terminal is a small program of ours in Linux
+     (`crates/guest-term`) with its own pty, joined to the app through the network cable. Its
+     window closes with `exit`; closing the first terminal still ends Linux, and all of them.
+     Tried on the laptop (the program, with a stand-in app) and on the emulator: its own pty,
+     the size (also with the keyboard up), both terminals running at once, `top`, Ctrl+C,
+     `exit`, and Linux powering off closing all of them. Ctrl+C first did nothing: Linux starts
+     the program in the background, where it is ignored, so the program resets the signals.
+     On the real phone 2026-12-15 it works. There, Xiaomi ends Linux when wlinux is removed from
+     the recent apps ("SwipeUpClean"); its tab says so until Linux starts again, then closes
+     (before, such tabs piled up as more "Terminal" tabs).
    - Backup and restore done 2026-12-14 (Settings): one `.tar.gz` with Linux and the Files
      app's folder, saved where the user chooses (Android's own file window; no account, no
      server). Checked on the emulator, mostly with Linux open: 570 MB saved in 12 s and

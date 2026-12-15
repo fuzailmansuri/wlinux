@@ -5,8 +5,10 @@
 
 use std::fs::{File, TryLockError};
 use std::io::{self, ErrorKind, Read, Write};
+use std::net::Shutdown;
 use std::os::fd::{AsRawFd, BorrowedFd, FromRawFd, IntoRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::FileExt;
+use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -31,10 +33,20 @@ struct Running {
 }
 
 static RUNNING: Mutex<Option<Running>> = Mutex::new(None);
+/// Windows of machines that stopped unexpectedly: they say why until Linux starts again.
+static ENDED: Mutex<Vec<WindowId>> = Mutex::new(Vec::new());
 /// Whether Linux may connect to the home network.
 static ALLOW_LOCAL: AtomicBool = AtomicBool::new(false);
 /// Linux's calls for the app's commands: to install programs, and for files.
-static LINES: [Line; 2] = [Line::new(), Line::new()];
+/// The third is where each further terminal calls (crates/guest-term).
+static LINES: [Line; 3] = [Line::new(), Line::new(), Line::new()];
+/// LinuxCall.FILES in Kotlin: its commands are quick.
+const FILES: usize = 1;
+const TERMINALS: usize = 2;
+/// One further terminal at a time: each takes the next call of its line.
+static OPENING: Mutex<()> = Mutex::new(());
+/// How long a further terminal may take to call.
+const TERMINAL_TIME: Duration = Duration::from_secs(10);
 /// Bytes that the backup being saved or restored has come to.
 static COPIED: AtomicU64 = AtomicU64::new(0);
 /// How long a machine that is starting may take until it calls.
@@ -58,6 +70,43 @@ impl TtyPort for Port {
     /// The window was closed: Linux writes its files and ends.
     fn close(&self) {
         self.0.stop();
+    }
+}
+
+/// A further terminal: the connection to its program in Linux (crates/guest-term),
+/// which reads packets: INPUT, a length (u16) and bytes, or SIZE with columns and
+/// rows (u16 each).
+struct Shell {
+    stream: UnixStream,
+    /// One packet at a time.
+    writing: Mutex<()>,
+}
+
+impl Shell {
+    const INPUT: u8 = 0;
+    const SIZE: u8 = 1;
+
+    fn send(&self, packet: &[u8]) {
+        let _one = self.writing.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = (&self.stream).write_all(packet);
+    }
+}
+
+impl TtyPort for Shell {
+    fn input(&self, bytes: &[u8]) {
+        for chunk in bytes.chunks(usize::from(u16::MAX)) {
+            let len = (chunk.len() as u16).to_le_bytes();
+            self.send(&[&[Shell::INPUT][..], &len, chunk].concat());
+        }
+    }
+    fn resize(&self, cols: u16, rows: u16) {
+        let [a, b] = cols.to_le_bytes();
+        let [c, d] = rows.to_le_bytes();
+        self.send(&[Shell::SIZE, a, b, c, d]);
+    }
+    /// The window was closed: its shell ends, and Linux goes on.
+    fn close(&self) {
+        let _ = self.stream.shutdown(Shutdown::Both);
     }
 }
 
@@ -118,7 +167,43 @@ fn open(display: &Arc<Display>, disk: &Path, files: PathBuf, mut boot: Asset) ->
     let (window, sink) = display.create_terminal("Terminal");
     display.attach_tty(window, Arc::new(Port(remote.clone())));
     *running = Some(Running { window, sink, remote });
+    // After the new one: with no window left, phone mode would go home.
+    for old in ENDED.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        display.close(old);
+    }
     Ok((window, Some([console.into(), net.into(), disk.into()])))
+}
+
+/// Opens another terminal in the running Linux, with a shell of its own: "Terminal
+/// 2" and so on. None if Linux is not running.
+fn new_terminal(display: &Arc<Display>) -> anyhow::Result<Option<WindowId>> {
+    let _one = OPENING.lock().unwrap_or_else(|e| e.into_inner());
+    if running().is_none() {
+        return Ok(None);
+    }
+    LINES[TERMINALS].clear();
+    let mut call = LINES[FILES].wait(START_TIME).context("Linux does not answer")?;
+    call.write_all(b"setsid /usr/libexec/wlinux-term < /dev/null > /dev/null 2>&1 &\n")?;
+    call.set_read_timeout(Some(TERMINAL_TIME))?;
+    let mut end = [0; 6];
+    call.read_exact(&mut end)?;
+    if &end != b"end 0\n" {
+        bail!("Linux could not start the terminal");
+    }
+    let stream = LINES[TERMINALS].wait(TERMINAL_TIME).context("the terminal did not call")?;
+    let titles: Vec<String> = display.windows().into_iter().map(|w| w.title).collect();
+    let title = (2..).map(|n| format!("Terminal {n}")).find(|t| !titles.contains(t)).expect("a free number");
+    let mut output = stream.try_clone()?;
+    let (window, sink) = display.create_terminal(&title);
+    display.attach_tty(window, Arc::new(Shell { stream, writing: Mutex::new(()) }));
+    std::thread::Builder::new().name("linux-terminal".into()).spawn(move || {
+        let mut buf = vec![0; 16 << 10];
+        while let Ok(n @ 1..) = output.read(&mut buf) {
+            sink.output(&buf[..n]);
+        }
+        sink.hangup();
+    })?;
+    Ok(Some(window))
 }
 
 /// Opens the disk for one machine only: two would destroy its files. The lock
@@ -236,19 +321,23 @@ pub extern "system" fn Java_org_wlinux_app_Native_openLinux<'a>(
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_org_wlinux_app_Native_serveLinux<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) {
     call(&mut env, |_| {
-        let Some((sink, remote)) = running().as_ref().map(|r| (r.sink.clone(), r.remote.clone())) else {
+        let Some((window, sink, remote)) = running().as_ref().map(|r| (r.window, r.sink.clone(), r.remote.clone()))
+        else {
             return Ok(());
         };
         let reason = remote.wait(|bytes| sink.output(bytes));
-        *running() = None;
         let reason = reason.unwrap_or_else(|| "Linux stopped unexpectedly".into());
+        if !reason.is_empty() {
+            // The window stays, so that the reason can be read, until Linux starts again.
+            ENDED.lock().unwrap_or_else(|e| e.into_inner()).push(window);
+        }
+        *running() = None;
         if reason.is_empty() {
             sink.hangup();
         } else {
-            // The window stays, so that the reason can be read.
             log::error!("{reason}");
             let reason = reason.replace('\n', "\r\n");
-            sink.output(format!("\r\n\x1b[0;1m[{reason}. Close this window, then open Terminal again.]\x1b[0m").as_bytes());
+            sink.output(format!("\r\n\x1b[0;1m[{reason}. Tap + or open Terminal again to restart it.]\x1b[0m").as_bytes());
         }
         Ok(())
     })
@@ -262,7 +351,26 @@ pub extern "system" fn Java_org_wlinux_app_Native_callLinux<'a>(
     _this: JObject<'a>,
     line: jint,
 ) -> jint {
-    call(&mut env, |_| Ok(LINES[line as usize].wait(START_TIME).map_or(-1, |s| s.into_raw_fd())))
+    // Not the terminals' line: it has no commands.
+    let line = LINES[..TERMINALS].get(line as usize);
+    call(&mut env, |_| Ok(line.and_then(|l| l.wait(START_TIME)).map_or(-1, |s| s.into_raw_fd())))
+}
+
+/// Another terminal in the running Linux: its window; -1 if it cannot be opened,
+/// -2 if Linux is not running.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_wlinux_app_Native_newLinuxTerminal<'a>(mut env: EnvUnowned<'a>, _this: JObject<'a>) -> jint {
+    call(&mut env, |_| {
+        let Some(s) = sys() else { return Ok(-1) };
+        Ok(match new_terminal(&s.display) {
+            Ok(Some(window)) => window as jint,
+            Ok(None) => -2,
+            Err(e) => {
+                log::error!("cannot open another terminal: {e:#}");
+                -1
+            }
+        })
+    })
 }
 
 /// Linux writes its files to the disk now, in case Android ends the app.

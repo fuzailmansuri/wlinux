@@ -113,6 +113,7 @@ impl Grab {
 enum Hit {
     Nothing,
     AppsButton,
+    NewTerminal,
     TaskButton(WindowId),
     Close(WindowId),
     Maximize(WindowId),
@@ -489,12 +490,18 @@ impl State {
         m.text_w(5) + 2 * m.pad
     }
 
-    /// Taskbar entries, one per window in opening order.
-    pub fn task_buttons(&self, m: &Metrics) -> Vec<(WindowId, Rect)> {
+    fn in_opening_order(&self) -> Vec<WindowId> {
         let mut ids: Vec<WindowId> = self.wins.iter().map(|w| w.id).collect();
         ids.sort_unstable();
+        ids
+    }
+
+    /// Taskbar entries, one per window in opening order, after the apps
+    /// button and the "+".
+    pub fn task_buttons(&self, m: &Metrics) -> Vec<(WindowId, Rect)> {
+        let ids = self.in_opening_order();
         let (sw, sh) = (self.width as i32, self.height as i32);
-        let x0 = m.task + m.gap;
+        let x0 = 2 * m.task + m.gap;
         let avail = sw - x0 - self.clock_w(m);
         let bw = (avail / ids.len().max(1) as i32).min(m.task_btn).max(1);
         let y = sh - m.task + m.gap;
@@ -504,9 +511,28 @@ impl State {
             .collect()
     }
 
+    /// Phone mode's status bar: a tab for each window in opening order, then
+    /// the "+".
+    pub fn phone_tabs(&self, m: &Metrics) -> (Vec<(WindowId, Rect)>, Rect) {
+        let ids = self.in_opening_order();
+        let plus_w = 2 * m.bar;
+        let avail = self.width as i32 - plus_w - self.clock_w(m);
+        let tw = (avail / ids.len().max(1) as i32).min(m.task_btn).max(1);
+        let plus = Rect::new(ids.len() as i32 * tw, 0, plus_w, m.bar);
+        let tabs = ids.into_iter().enumerate().map(|(i, id)| (id, Rect::new(i as i32 * tw, 0, tw, m.bar))).collect();
+        (tabs, plus)
+    }
+
     fn hit(&self, x: i32, y: i32) -> Hit {
         let m = self.metrics();
         if self.mode == Mode::Phone {
+            if y < m.bar {
+                let (tabs, plus) = self.phone_tabs(&m);
+                if plus.contains(x, y) {
+                    return Hit::NewTerminal;
+                }
+                return tabs.into_iter().find(|(_, r)| r.contains(x, y)).map_or(Hit::Nothing, |(id, _)| Hit::TaskButton(id));
+            }
             return match self.focused() {
                 Some(w) if w.client.contains(x, y) => Hit::Client(w.id),
                 _ => Hit::Nothing,
@@ -516,6 +542,9 @@ impl State {
         if y >= sh - m.task {
             if x < m.task {
                 return Hit::AppsButton;
+            }
+            if x < 2 * m.task {
+                return Hit::NewTerminal;
             }
             return self
                 .task_buttons(&m)
@@ -593,6 +622,7 @@ impl State {
         match self.hit(x, y) {
             Hit::Nothing => {}
             Hit::AppsButton => self.shell_event(ShellEvent::OpenLauncher),
+            Hit::NewTerminal => self.shell_event(ShellEvent::NewTerminal),
             Hit::TaskButton(id) => self.focus_window(id),
             Hit::Close(id) => {
                 self.focus_window(id);

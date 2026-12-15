@@ -220,6 +220,9 @@ pub enum ShellEvent {
     /// A terminal window was tapped (touch, not mouse; not a drag or a long
     /// press): show the soft keyboard.
     ShowKeyboard,
+    /// The "+" after the phone's tabs or the taskbar's apps button was
+    /// pressed: open another terminal.
+    NewTerminal,
 }
 
 /// The display server as seen by `wlx-jni`. Implemented by `wlx-display`.
