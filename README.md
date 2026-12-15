@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/logo.png" width="160" alt="wlinux logo: a penguin in a box"></p>
+
 # wlinux
 
 Linux on your Android phone. Open the app, tap **Terminal**, and you have Alpine Linux:
