@@ -39,6 +39,100 @@ WebAssembly so they run faster.
 So Linux cannot see your photos, contacts, messages or other apps. It only sees the files you
 put in the Files folder.
 
+## Use your laptop's files on your phone
+
+Open, edit and save your laptop's files in the app's Files and Code. It works from anywhere:
+the phone and the laptop do not need to be on the same Wi-Fi, and you need no account.
+
+Your files stay on the laptop. The phone opens them there, so what you save on the phone is
+saved on the laptop right away.
+
+These steps are for a Linux laptop (tried with Ubuntu).
+
+### Set up once
+
+**On the laptop**, install dumbpipe and an SSH server:
+
+    curl -L https://github.com/n0-computer/dumbpipe/releases/download/v0.40.4/dumbpipe-v0.40.4-linux-x86_64.tar.gz | tar xz
+    sudo mv dumbpipe /usr/local/bin/
+    sudo apt install openssh-server
+
+This shows the laptop's fingerprint, which the phone shows you the first time:
+
+    ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
+
+**On the phone**, open Terminal and type:
+
+    remote
+    remote stop
+    sudo apk add sshfs
+    mkdir -p ~/laptop
+
+The first time, `remote` installs dumbpipe, which takes about 2 minutes. Wait until it shows a
+ticket, then type `remote stop`.
+
+### Each time
+
+1. **Laptop:** in a terminal window that you leave open:
+
+       dumbpipe listen-tcp --host 127.0.0.1:22
+
+   It shows the laptop's **ticket**, a long word that starts with `endpoint`. It is new each
+   time. Copy it and send it to yourself, for example in a chat or an email. Do not type it by
+   hand: one wrong letter and it does not work.
+
+2. **Phone:** in Terminal, type this with the ticket in place of `TICKET` (press and hold, then
+   **Paste**):
+
+       dumbpipe connect-tcp --addr 127.0.0.1:2200 TICKET > /dev/null 2>&1 &
+
+   Wait about 10 seconds. Then type this, with your user name on the laptop in place of `NAME`:
+
+       sshfs -p 2200 -o dir_cache=no NAME@127.0.0.1: ~/laptop
+
+   The first time, type `yes` if the fingerprint is the laptop's. Then type the laptop's
+   password.
+
+3. **Phone:** in the app, open **Files**, then **laptop**. These are all your laptop's files:
+   Desktop, Documents, Downloads and the rest. Open one in **Code**, change it and save, and it
+   is saved on the laptop.
+
+Tip: to open only one folder, put its name after the colon, for example
+`NAME@127.0.0.1:Documents`.
+
+### When you are done
+
+1. **Phone:** save your files in Code. Then in Terminal:
+
+       sudo umount ~/laptop
+       pkill dumbpipe
+
+   It is `umount`, without an "n". `pkill dumbpipe` also stops `remote` if it is running.
+
+2. **Laptop:** press Ctrl+C in the first window.
+
+Your files stay on the laptop as you last saved them.
+
+### Good to know
+
+- **A change on either side shows on the other,** because there is only one copy, on the laptop.
+- **If the connection drops, saving fails, but what you typed stays in Code.** Connect again and
+  save again.
+- **The laptop must stay on.** Its screen can be off or locked, but it must not sleep. Closing
+  the lid usually puts it to sleep.
+- **Keep the ticket to yourself.** While the first window runs, anyone with it can try to log in
+  to your laptop. Have a strong password there.
+
+### If something goes wrong
+
+| You see | Do this |
+|---|---|
+| `Connection reset by peer`, `Connection refused`, or `Done(2)` after the dumbpipe line | dumbpipe is not running on the phone, usually because the ticket is wrong or old. It is new each time the laptop's first window starts. Type `pkill dumbpipe`, then do step 2 again with the ticket the laptop shows now. |
+| `Connection closed`, or nothing happens | Check that the laptop's first window is still running. Wait a minute and try again. |
+| `Permission denied` | Wrong password. It is your laptop's password. |
+| `Transport endpoint is not connected` | The connection dropped. Type `sudo umount ~/laptop`, then do step 2 again. |
+| `umount: target is busy` | Terminal is inside `~/laptop`. Type `cd`, then `sudo umount ~/laptop` again. |
+
 ## Use your phone's Linux from your laptop
 
 See and edit your phone's files on your laptop, or use its terminal there. It works from
