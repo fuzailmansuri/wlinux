@@ -81,6 +81,7 @@ import org.wlinux.app.llm.LlmClient
 import org.wlinux.app.llm.LlmManager
 import org.wlinux.app.llm.LlmModel
 import org.wlinux.app.llm.LlmState
+import org.wlinux.app.llm.ModelSource
 import org.wlinux.app.llm.ModelTier
 import org.wlinux.app.ui.theme.Wl
 import kotlin.math.roundToInt
@@ -388,12 +389,19 @@ private fun ModelsTab(state: LlmState, hwSafeMb: Int) {
     var health by remember { mutableStateOf<EndpointHealth?>(null) }
     var testing by remember { mutableStateOf(false) }
 
+    var customName by rememberSaveable { mutableStateOf("") }
+    var customUrl by rememberSaveable { mutableStateOf("") }
+    var catalogUrl by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(Unit) { LlmManager.refreshLocalScan(context) }
+
     LazyColumn(Modifier.fillMaxSize()) {
         item {
             Section("Endpoint mode") {
                 Row(
                     Modifier.cardRow().padding(12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     EndpointMode.entries.forEach { mode ->
                         val active = state.endpointMode == mode
@@ -406,6 +414,17 @@ private fun ModelsTab(state: LlmState, hwSafeMb: Int) {
                                 selectedLabelColor = Wl.accent,
                             ),
                         )
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        enabled = !state.refreshing,
+                        onClick = { LlmManager.refreshModels(context) },
+                    ) {
+                        if (state.refreshing) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Wl.accent)
+                        } else {
+                            Icon(painterResource(R.drawable.ic_refresh), "Refresh models", tint = Wl.accent)
+                        }
                     }
                 }
             }
@@ -424,15 +443,54 @@ private fun ModelsTab(state: LlmState, hwSafeMb: Int) {
 
         item {
             Section("On-device GGUF models (8 GB phone budget: ~${hwSafeMb} MB)") {
-                LlmCatalog.localModels().forEach { model ->
+                state.localModelsList.forEach { model ->
                     ModelRow(model, state, context)
                 }
             }
         }
 
         item {
-            Section("Meta Muse Glimmer 1.5 (30B · Remote / LAN)") {
-                LlmCatalog.remoteModels().forEach { model ->
+            Section("Load custom model or JSON catalog") {
+                Column(Modifier.cardRow().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Add any direct .gguf URL, drop .gguf files into ~/Files/llm/, or import a remote JSON catalog array.",
+                        color = Wl.muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    OutlinedTextField(
+                        customName, { customName = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Model name") }, singleLine = true,
+                    )
+                    OutlinedTextField(
+                        customUrl, { customUrl = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Direct .gguf URL") }, singleLine = true,
+                    )
+                    FilledTonalButton(
+                        enabled = customUrl.isNotBlank(),
+                        onClick = {
+                            LlmManager.addCustomModel(context, customName, customUrl)
+                            customName = ""
+                            customUrl = ""
+                        },
+                    ) { Text("Add model") }
+                    OutlinedTextField(
+                        catalogUrl, { catalogUrl = it }, Modifier.fillMaxWidth(),
+                        label = { Text("Remote catalog JSON URL") }, singleLine = true,
+                    )
+                    FilledTonalButton(
+                        enabled = catalogUrl.isNotBlank() && !state.refreshing,
+                        onClick = {
+                            LlmManager.importCatalogUrl(context, catalogUrl)
+                            catalogUrl = ""
+                        },
+                    ) { Text("Import catalog") }
+                }
+            }
+        }
+
+        item {
+            Section("Meta Muse Glimmer 1.5 & discovered remote models") {
+                state.remoteModelsList.forEach { model ->
                     ModelRow(model, state, context)
                 }
                 Column(Modifier.cardRow().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -578,7 +636,10 @@ private fun ModelRow(model: LlmModel, state: LlmState, context: android.content.
                     FilledTonalButton(onClick = { LlmManager.selectModel(context, model) }) {
                         Text(if (active) "Active" else "Use")
                     }
-                    IconButton(onClick = { LlmManager.deleteModel(context, model) }) {
+                    IconButton(onClick = {
+                        if (model.source == ModelSource.CUSTOM_URL) LlmManager.removeCustomModel(context, model)
+                        else LlmManager.deleteModel(context, model)
+                    }) {
                         Icon(painterResource(R.drawable.ic_delete), "Delete", tint = Wl.danger)
                     }
                 }

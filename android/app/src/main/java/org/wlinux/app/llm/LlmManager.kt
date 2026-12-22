@@ -34,6 +34,9 @@ data class DownloadState(
 
 data class LlmState(
     val installedIds: Set<String> = emptySet(),
+    val discoveredLocal: List<LlmModel> = emptyList(),
+    val discoveredRemote: List<LlmModel> = emptyList(),
+    val customModels: List<LlmModel> = emptyList(),
     val activeModelId: String = LlmCatalog.DEFAULT_LOCAL_MODEL_ID,
     val endpointMode: EndpointMode = EndpointMode.LOCAL_PHONE,
     val localBaseUrl: String = "http://127.0.0.1:8080",
@@ -43,11 +46,22 @@ data class LlmState(
     val reasoningEffort: String = "medium",
     val gpuConfig: GpuRuntimeConfig = GpuRuntimeConfig(),
     val download: DownloadState? = null,
+    val refreshing: Boolean = false,
     val statusNote: String? = null,
     val error: String? = null,
 ) {
+    val allModels: List<LlmModel>
+        get() = (customModels + discoveredLocal + LlmCatalog.models + discoveredRemote)
+            .distinctBy { it.id }
+
+    val localModelsList: List<LlmModel>
+        get() = allModels.filter { !it.isRemoteOnly }
+
+    val remoteModelsList: List<LlmModel>
+        get() = allModels.filter { it.isRemoteOnly }
+
     val activeModel: LlmModel
-        get() = LlmCatalog.byId(activeModelId) ?: LlmCatalog.models.first()
+        get() = allModels.find { it.id == activeModelId } ?: LlmCatalog.models.first()
 
     val effectiveBaseUrl: String
         get() = if (endpointMode == EndpointMode.REMOTE_LAN) remoteBaseUrl else localBaseUrl
@@ -70,15 +84,17 @@ object LlmManager {
         File(context.filesDir, "llm/models").apply { mkdirs() }
 
     fun modelFile(context: Context, model: LlmModel): File =
-        File(modelsDir(context), model.fileName)
+        model.localPath?.let { File(it) } ?: File(modelsDir(context), model.fileName)
 
     fun load(context: Context) {
         val hw = GpuOptimizer.detectHardware(context)
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val installed = LlmCatalog.localModels()
+        val custom = loadCustomModels(p.getString("customModelsJson", null))
+        val scanned = scanLocalGgufFiles(context, hw.safeModelBudgetMb, custom)
+        val installed = (LlmCatalog.localModels() + custom.filter { !it.isRemoteOnly })
             .filter { modelFile(context, it).let { f -> f.isFile && f.length() > 1024 } }
             .map { it.id }
-            .toSet()
+            .toSet() + scanned.map { it.id }.toSet()
 
         val modeName = p.getString("endpointMode", EndpointMode.LOCAL_PHONE.name)
         val mode = EndpointMode.entries.firstOrNull { it.name == modeName } ?: EndpointMode.LOCAL_PHONE
@@ -107,6 +123,8 @@ object LlmManager {
 
         _state.value = LlmState(
             installedIds = installed,
+            discoveredLocal = scanned,
+            customModels = custom,
             activeModelId = p.getString("activeModelId", LlmCatalog.DEFAULT_LOCAL_MODEL_ID)
                 ?: LlmCatalog.DEFAULT_LOCAL_MODEL_ID,
             endpointMode = mode,
@@ -297,6 +315,142 @@ object LlmManager {
         }
     }
 
+    /** Scan both app storage and `~/Files/llm` for any `.gguf` files added by the user. */
+    fun refreshLocalScan(context: Context) {
+        val hw = GpuOptimizer.detectHardware(context)
+        val custom = _state.value.customModels
+        val scanned = scanLocalGgufFiles(context, hw.safeModelBudgetMb, custom)
+        val installed = (LlmCatalog.localModels() + custom.filter { !it.isRemoteOnly })
+            .filter { modelFile(context, it).let { f -> f.isFile && f.length() > 1024 } }
+            .map { it.id }
+            .toSet() + scanned.map { it.id }.toSet()
+        _state.update { it.copy(discoveredLocal = scanned, installedIds = installed) }
+    }
+
+    /** Dynamically scan local GGUF files and query `/v1/models` on the active endpoint. */
+    fun refreshModels(context: Context) {
+        val appCtx = context.applicationContext
+        _state.update { it.copy(refreshing = true, error = null, statusNote = null) }
+        scope.launch {
+            refreshLocalScan(appCtx)
+            val st = _state.value
+            val key = if (st.endpointMode == EndpointMode.REMOTE_LAN) st.remoteApiKey else ""
+            val health = LlmClient.checkHealth(st.effectiveBaseUrl, key)
+            val discovered = if (health.ok) health.models.map { LlmCatalog.fromRemoteId(it) } else emptyList()
+            val note = buildString {
+                append("Found ${_state.value.discoveredLocal.size} local GGUF")
+                if (health.ok) append(" · ${discovered.size} server model(s) (${health.latencyMs} ms)")
+                else append(" · server offline")
+            }
+            _state.update {
+                it.copy(
+                    discoveredRemote = discovered,
+                    refreshing = false,
+                    statusNote = note,
+                )
+            }
+        }
+    }
+
+    /** Add a custom downloadable GGUF URL model dynamically and persist it. */
+    fun addCustomModel(context: Context, name: String, url: String, sizeMb: Int = 0) {
+        val trimmedUrl = url.trim()
+        if (trimmedUrl.isEmpty()) return
+        val model = LlmCatalog.fromCustomUrl(name, trimmedUrl, sizeMb)
+        _state.update {
+            val next = (it.customModels.filterNot { m -> m.id == model.id } + model)
+            it.copy(customModels = next, statusNote = "Added ${model.name}", error = null)
+        }
+        persist(context)
+    }
+
+    fun removeCustomModel(context: Context, model: LlmModel) {
+        if (model.source == ModelSource.CUSTOM_URL) {
+            modelFile(context, model).delete()
+        }
+        _state.update {
+            it.copy(
+                customModels = it.customModels.filterNot { m -> m.id == model.id },
+                installedIds = it.installedIds - model.id,
+                statusNote = "Removed ${model.name}",
+            )
+        }
+        persist(context)
+    }
+
+    /** Fetch a JSON array of models from a remote catalog URL and merge dynamically. */
+    fun importCatalogUrl(context: Context, catalogUrl: String) {
+        val appCtx = context.applicationContext
+        val url = catalogUrl.trim()
+        if (url.isEmpty()) return
+        _state.update { it.copy(refreshing = true, error = null, statusNote = null) }
+        scope.launch {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.connectTimeout = 10_000
+                conn.readTimeout = 15_000
+                try {
+                    val code = conn.responseCode
+                    if (code !in 200..299) throw IOException("Catalog HTTP $code")
+                    val json = conn.inputStream.bufferedReader().use { it.readText() }
+                    val imported = LlmCatalog.parseCatalogJson(json)
+                    if (imported.isEmpty()) throw IOException("No valid models found in JSON catalog")
+                    _state.update {
+                        val merged = (it.customModels.filterNot { m -> imported.any { n -> n.id == m.id } } + imported)
+                        it.copy(
+                            customModels = merged,
+                            refreshing = false,
+                            statusNote = "Loaded ${imported.size} model(s) from catalog",
+                        )
+                    }
+                    persist(appCtx)
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (e: Exception) {
+                _state.update { it.copy(refreshing = false, error = e.message ?: "Failed to load catalog") }
+            }
+        }
+    }
+
+    private fun scanLocalGgufFiles(
+        context: Context,
+        safeBudgetMb: Int,
+        custom: List<LlmModel>,
+    ): List<LlmModel> {
+        val knownNames = (LlmCatalog.localModels() + custom).map { it.fileName.lowercase() }.toSet()
+        val dirs = listOf(modelsDir(context), File(Rootfs.home(context), "llm"))
+        return dirs
+            .flatMap { dir -> dir.listFiles().orEmpty().toList() }
+            .filter { it.isFile && it.name.endsWith(".gguf", ignoreCase = true) && it.length() > 1024 }
+            .filter { it.name.lowercase() !in knownNames }
+            .distinctBy { it.name.lowercase() }
+            .sortedBy { it.name.lowercase() }
+            .map { LlmCatalog.fromLocalFile(it, safeBudgetMb) }
+    }
+
+    private fun serializeCustomModels(models: List<LlmModel>): String {
+        val arr = org.json.JSONArray()
+        models.forEach { m ->
+            arr.put(
+                org.json.JSONObject()
+                    .put("name", m.name)
+                    .put("url", m.downloadUrl.orEmpty())
+                    .put("sizeMb", m.sizeMb),
+            )
+        }
+        return arr.toString()
+    }
+
+    private fun loadCustomModels(json: String?): List<LlmModel> {
+        if (json.isNullOrBlank()) return emptyList()
+        return try {
+            LlmCatalog.parseCatalogJson(json)
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     private fun persist(context: Context) {
         val s = _state.value
         val g = s.gpuConfig
@@ -308,6 +462,7 @@ object LlmManager {
             .putString("remoteModelName", s.remoteModelName)
             .putString("remoteApiKey", s.remoteApiKey)
             .putString("reasoningEffort", s.reasoningEffort)
+            .putString("customModelsJson", serializeCustomModels(s.customModels))
             .putString("gpuPreset", g.preset.name)
             .putBoolean("useGpu", g.useGpu)
             .putInt("gpuLayers", g.gpuLayers)
