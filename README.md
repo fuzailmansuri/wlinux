@@ -213,3 +213,25 @@ More, such as sharing one screen or copying files: [docs/REMOTE.md](docs/REMOTE.
 MIT, see [LICENSE](LICENSE). The Linux kernel in the app is a separate GPL-2.0 program.
 `remote` downloads [dumbpipe](https://github.com/n0-computer/dumbpipe) (MIT or Apache-2.0)
 the first time you use it.
+
+
+## Local LLMs, GPU Optimization & Meta Muse Glimmer 1.5
+
+This fork adds an **AI Studio** tab (Home / NavBar / Settings) with:
+
+- **Installable on-device GGUF models** tuned for 8 GB Android phones (such as the **Nothing Phone (3a)** with Snapdragon 7s Gen 3):
+  - `Qwen 2.5 1.5B Instruct (Q4_K_M)` (~1.1 GB, default fast choice)
+  - `Qwen 2.5 Coder 1.5B / 3B (Q4_K_M)` (shell/Python code audits)
+  - `DeepSeek-R1 Distill 1.5B (Q4_K_M)` (reasoning & triage)
+  - `Llama 3.2 3B Instruct (Q4_K_M)` & `Qwen 2.5 3B Instruct (Q4_K_M)`
+  - `Qwen 2.5 7B (IQ4_XS)` (flagged as tight on 8 GB RAM)
+- **8 GB RAM + Adreno / Vulkan GPU optimizer** (`GPU` tab):
+  - Detects RAM, CPU cores, ABI, Vulkan version, and Snapdragon/Adreno GPUs.
+  - Presets: **8 GB Balanced**, **8 GB Max Speed**, **Battery Saver**, and **Remote Glimmer**.
+  - Tunes `--mmap`, Flash Attention (`-fa`), KV-cache quantization (`-ctk`/`-ctv q8_0|q4_0`), GPU layer offload (`-ngl`), context window (`-c`), and performance-core thread count (`-t 4`).
+  - Exports a ready-to-run script to `~/Files/llm/start-llm.sh`.
+- **Meta Muse Glimmer 1.5 (30B) Remote / LAN mode** (`Models` tab):
+  - Because Muse Glimmer 1.5 (30B, ~15.7 GB Q4) needs ~18–24 GB VRAM/RAM, connect over Wi-Fi/LAN to a PC, Mac, or server running `muse-inference`, `llama-server`, or `Ollama`.
+  - Includes a reasoning-effort selector (`low` / `medium` / `high` / `xhigh`) and connection tester.
+- **Cybersecurity Expert Mode** (`Chat` tab):
+  - Built-in defensive personas: *Pocket SecOps Analyst*, *Linux Hardening Auditor*, *Network Defense Tutor*, *Code & Script Reviewer*, and *Cyber Learning Coach*.

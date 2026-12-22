@@ -64,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.wlinux.app.Native
 import org.wlinux.app.R
+import org.wlinux.app.llm.GpuOptimizer
 import org.wlinux.app.runtime.LinuxBackup
 import org.wlinux.app.runtime.Machine
 import org.wlinux.app.ui.theme.Wl
@@ -116,6 +117,17 @@ private fun SettingsMain(
                     SpaceRows()
                     BackupRows()
                     ActionRow(R.drawable.ic_delete, "Reset Linux", "Delete every program and file in it and start fresh", more = true) { resetting = true }
+                }
+            }
+            item {
+                val hw = remember { GpuOptimizer.detectHardware(context) }
+                Section("AI & GPU") {
+                    ActionRow(
+                        R.drawable.ic_ai,
+                        "AI Studio",
+                        "${hw.totalRamMb} MB RAM · Vulkan: ${hw.vulkanVersion}${if (hw.isAdreno) " (Adreno)" else ""}",
+                        more = true,
+                    ) { onGo(AI) }
                 }
             }
             item {
