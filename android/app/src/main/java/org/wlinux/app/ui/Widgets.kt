@@ -70,6 +70,7 @@ import java.io.File
 data class Tile(val id: String, val title: String, val icon: File? = null, @param:DrawableRes val builtin: Int = 0, val color: Color = Color(0xFF55555C), @param:DrawableRes val logo: Int = 0)
 
 const val TERMINAL = "@terminal"
+const val AI = "@ai"
 const val GET_APPS = "@get"
 const val CODE = "@code"
 const val FILES = "@files"
@@ -77,6 +78,7 @@ const val SETTINGS = "@settings"
 
 val builtinTiles = listOf(
     Tile(TERMINAL, "Terminal", builtin = R.drawable.ic_terminal, color = Color(0xFF2B2B2F)),
+    Tile(AI, "AI Studio", builtin = R.drawable.ic_ai),
     Tile(GET_APPS, "Get apps", builtin = R.drawable.ic_import),
     Tile(CODE, "Code", builtin = R.drawable.ic_code),
     Tile(FILES, "Files", builtin = R.drawable.ic_folder),
@@ -262,6 +264,7 @@ fun NavBar(current: String, onGo: (String) -> Unit) {
     val items = listOf(
         Triple(HOME, "Home", R.drawable.ic_home),
         Triple(TERMINAL, "Terminal", R.drawable.ic_terminal),
+        Triple(AI, "AI", R.drawable.ic_ai),
         Triple(GET_APPS, "Get apps", R.drawable.ic_import),
         Triple(SETTINGS, "Settings", R.drawable.ic_settings),
     ).filter { it.first != GET_APPS || Machine.supported(context) }

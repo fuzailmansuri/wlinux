@@ -32,7 +32,7 @@ import org.wlinux.app.ui.theme.applyLook
 
 /** The launcher: home screen, app grid, task switcher, settings, files, Linux programs and sideloading. */
 class HomeActivity : ComponentActivity() {
-    private enum class Screen { HOME, SETTINGS, FILES, GET_APPS, CODE }
+    private enum class Screen { HOME, AI, SETTINGS, FILES, GET_APPS, CODE }
 
     private var resumes by mutableIntStateOf(0)
     private var sideload by mutableStateOf<Uri?>(null)
@@ -51,7 +51,7 @@ class HomeActivity : ComponentActivity() {
         Wl.load(this)
         applyLook()
         super.onCreate(savedInstanceState)
-        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, GET_APPS, CODE, FILES, SETTINGS)
+        pinned = prefs.getStringSet("pinned", null) ?: setOf(TERMINAL, AI, GET_APPS, CODE, FILES, SETTINGS)
         if (savedInstanceState == null) {
             sideload = viewedPackage(intent)
             openedToSideload = sideload != null
@@ -126,6 +126,7 @@ class HomeActivity : ComponentActivity() {
             when (id) {
                 HOME -> screen = Screen.HOME
                 TERMINAL -> startActivity(DisplayActivity.terminal(this))
+                AI -> screen = Screen.AI
                 GET_APPS -> screen = Screen.GET_APPS
                 CODE -> {
                     fromFiles = false
@@ -144,6 +145,10 @@ class HomeActivity : ComponentActivity() {
                 reloads++
                 if (openedToSideload) finish()
             })
+            screen == Screen.AI -> AiScreen(
+                onGo = go,
+                onTerminal = { startActivity(DisplayActivity.terminal(this)) },
+            )
             screen == Screen.SETTINGS -> SettingsScreen(
                 apps,
                 onGo = go,
